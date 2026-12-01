@@ -70,14 +70,15 @@ request_timeout: 300.0
 max_retries: 1
 episode_timeout: 900.0
 
-# --- Rollout Generation & Reasoning Budgets ---
+# --- Rollout Generation & Soft Reasoning-Efficiency Budgets ---
+# Note: omit rollout_max_answer_tokens on gpt-oss tool-use runs because vLLM's hard thinking_token_budget
+# forces `<|channel|>final<|message|>` instead of a `commentary` tool call on high-effort turns.
+# Soft per-effort `reasoning_budget` + `reasoning_price` shapes conciseness without blocking tool calls.
 rollout_temperature: 1.0
 rollout_top_p: 1.0
 rollout_stop_tokens: ["<|call|>"]
 rollout_max_tokens: 6144
-rollout_max_answer_tokens: 2048
 rollout_max_episode_tokens: 32768
-rollout_reasoning_end_token: "<|end|><|start|>assistant<|channel|>final<|message|>"
 reasoning_price_cap: 0.25
 reasoning_floor: 0.10
 enable_prefetch: false
