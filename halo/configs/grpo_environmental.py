@@ -5,16 +5,19 @@ import os
 from collections.abc import Mapping
 from dataclasses import dataclass, field, fields
 from datetime import timedelta
-from typing import Any, ClassVar, Literal
+from typing import Any, ClassVar, Literal, get_args
 
 from halo.config_validation import (
     ValidatedConfig,
     differs_from_default,
     present,
+    reject_non_default_args,
+    require_bool,
     require_finite,
     require_int,
     require_text,
 )
+from halo.configs.distillation import SDPGArguments
 from halo.configs.grpo import (
     AdvantageShapingArguments,
     ChunkedLogprobsArguments,
@@ -27,6 +30,7 @@ from halo.configs.grpo import (
 )
 from halo.configs.rollout_arguments import RolloutBudgetArguments, RolloutSamplingArguments
 from halo.configs.script_arguments import DEFAULT_ANSWER_FIELD, CommonScriptArguments
+from halo.data.collators.self_distill import format_field_names
 from halo.env import DEFAULT_NCCL_TIMEOUT_MINUTES, WATCHDOG_WARN_FRACTION, nccl_timeout
 from halo.environments.rollout_config import (
     ENABLE_THINKING,
@@ -42,6 +46,17 @@ from halo.weight_sync.group_layout import SyncTopologySetting, validate_sync_top
 logger = logging.getLogger(__name__)
 
 _ROLLOUT_SERVER_KEYS = frozenset({"url", "group_port", "group_host", "node"})
+
+EnvSDPGFeedbackSource = Literal["answer", "env_feedback", "both"]
+EnvSDPGGateMode = Literal["all_valid", "positive_advantage", "zero_or_failed"]
+
+ENV_SDPG_HINT_TEMPLATE = (
+    "\n[Hindsight]\n"
+    "Outcome: {outcome}\n"
+    "Feedback: {feedback}\n"
+    "Reference answer: {answer}\n"
+    "Do NOT state that you were given this hindsight.\n"
+)
 
 
 @dataclass(frozen=True)
@@ -213,6 +228,110 @@ class ReasoningCostArguments(ValidatedConfig):
 
 
 @dataclass
+class EnvSDPGArguments(SDPGArguments):
+    """Causal feedback-conditioned multi-turn self-distillation (Causal Env-SDPG) gated by ``use_env_sdpg``."""
+
+    HINT_PLACEHOLDERS: ClassVar[frozenset[str]] = frozenset({"answer", "feedback", "outcome"})
+    ENV_SDPG_TUNABLES: ClassVar[tuple[str, ...]] = (
+        *SDPGArguments.sdpg_field_names(),
+        "sdpg_feedback_source",
+        "sdpg_gate_mode",
+        "sdpg_rescue_degenerate_groups",
+        "sdpg_max_feedback_chars",
+        "sdpg_log_token_kl_diagnostics",
+    )
+
+    use_env_sdpg: bool = field(
+        default=False,
+        metadata={
+            "help": "Enable causal feedback-conditioned environmental self-distillation (Causal Env-SDPG): adds a "
+            "privileged-teacher OPD term conditioned on per-turn hindsight feedback and/or the reference answer."
+        },
+    )
+    sdpg_hint_template: str = field(
+        default=ENV_SDPG_HINT_TEMPLATE,
+        metadata={
+            "help": "Hindsight template appended to each turn's teacher prompt. Supports {answer}, {feedback}, and "
+            "{outcome}; any other placeholder is refused at parse time."
+        },
+    )
+    sdpg_feedback_source: EnvSDPGFeedbackSource = field(
+        default="both",
+        metadata={
+            "help": "Hindsight signal fed to the privileged teacher: 'answer' (dataset answer column), 'env_feedback' "
+            "(subsequent tool/env observations and trajectory.info['sdpg_feedback']), or 'both'."
+        },
+    )
+    sdpg_gate_mode: EnvSDPGGateMode = field(
+        default="all_valid",
+        metadata={
+            "help": "Which valid hindsight rows enter the OPD loss: 'all_valid', 'positive_advantage' (advantages > 0), "
+            "or 'zero_or_failed' (advantages <= 0, targeting failed attempts and 0/G dead-start groups)."
+        },
+    )
+    sdpg_rescue_degenerate_groups: bool = field(
+        default=True,
+        metadata={
+            "help": "Keep tied/degenerate groups (e.g. 0/G dead-start groups dropped from GRPO by "
+            "drop_degenerate_groups) active in opd_loss_mask when hindsight is present, leaving GRPO tool_mask and "
+            "DAPO normalization untouched."
+        },
+    )
+    sdpg_max_feedback_chars: int = field(
+        default=2048,
+        metadata={
+            "help": "Maximum characters of extracted environment/tool feedback appended per turn before explicit "
+            "truncation marking (int >= 1)."
+        },
+    )
+    sdpg_log_token_kl_diagnostics: bool = field(
+        default=False,
+        metadata={
+            "help": "Record top-divergence token spans and token-KL quantiles per logged step for diagnostics and "
+            "visualization."
+        },
+    )
+
+    def _validate_fields(self) -> None:
+        owner = type(self).__name__
+        require_bool(
+            owner,
+            use_env_sdpg=self.use_env_sdpg,
+            sdpg_rescue_degenerate_groups=self.sdpg_rescue_degenerate_groups,
+            sdpg_log_token_kl_diagnostics=self.sdpg_log_token_kl_diagnostics,
+        )
+        if not self.use_env_sdpg:
+            reject_non_default_args("Environmental GRPO with use_env_sdpg off", self, *self.ENV_SDPG_TUNABLES)
+        if self.sdpg_feedback_source not in get_args(EnvSDPGFeedbackSource):
+            raise ValueError(
+                f"{owner}: sdpg_feedback_source must be one of {get_args(EnvSDPGFeedbackSource)}, "
+                f"got {self.sdpg_feedback_source!r}"
+            )
+        if self.sdpg_gate_mode not in get_args(EnvSDPGGateMode):
+            raise ValueError(
+                f"{owner}: sdpg_gate_mode must be one of {get_args(EnvSDPGGateMode)}, got {self.sdpg_gate_mode!r}"
+            )
+        require_int(owner, ge=1, sdpg_max_feedback_chars=self.sdpg_max_feedback_chars)
+        super()._validate_fields()
+        if self.use_env_sdpg and self.sdpg_hint_template != ENV_SDPG_HINT_TEMPLATE:
+            names = format_field_names(self.sdpg_hint_template)
+            if self.sdpg_feedback_source == "env_feedback" and "answer" in names:
+                raise ValueError(
+                    "sdpg_hint_template names '{answer}' while sdpg_feedback_source='env_feedback' does not read "
+                    "dataset answers. Remove {answer} or set sdpg_feedback_source='both'."
+                )
+            if self.sdpg_feedback_source == "answer" and "feedback" in names:
+                raise ValueError(
+                    "sdpg_hint_template names '{feedback}' while sdpg_feedback_source='answer' does not collect "
+                    "environment feedback. Remove {feedback} or set sdpg_feedback_source='both'."
+                )
+            if self.sdpg_feedback_source == "answer" and "answer" not in names:
+                raise ValueError("sdpg_feedback_source='answer' requires '{answer}' in sdpg_hint_template.")
+            if self.sdpg_feedback_source == "env_feedback" and "feedback" not in names:
+                raise ValueError("sdpg_feedback_source='env_feedback' requires '{feedback}' in sdpg_hint_template.")
+
+
+@dataclass
 class AsyncRolloutConfig(
     RolloutSamplingArguments,
     RolloutBudgetArguments,
@@ -225,6 +344,7 @@ class AsyncRolloutConfig(
     PhaseTimerArguments,
     RolloutWeightPrecisionArguments,
     ScoreCenteringArguments,
+    EnvSDPGArguments,
 ):
     """The async GRPO trainer's rollout side: Ray workers, rollout-server connections, weight sync, prefetch and
     timeouts, over the sampling, budget, IS-correction and reasoning-cost bundles."""

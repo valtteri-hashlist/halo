@@ -5,6 +5,7 @@ import logging
 from collections.abc import Mapping
 
 from halo.configs.grpo_environmental import ReasoningCostArguments
+from halo.data.collators.self_distill import format_field_names
 from halo.environments.episodes.episode_keys import ANSWER_KEY
 from halo.environments.episodes.reasoning_effort import REASONING_BUDGET_KEY, REASONING_PRICE_KEY
 from halo.environments.rollout_config import (
@@ -417,4 +418,45 @@ def reject_unsupported_routing_replay(
             "which this config never runs (num_iterations=1, aligned accumulation, IS correction "
             "off, beta=0). Enable the IS correction (or beta/num_iterations>1) or set "
             "routing_replay='none'."
+        )
+
+
+def uses_env_sdpg_answer(async_config) -> bool:
+    """Whether active Causal Env-SDPG requires the dataset's answer column for teacher hints."""
+    if not async_config.use_env_sdpg or async_config.sdpg_beta_base == 0.0:
+        return False
+    if async_config.sdpg_feedback_source == "answer":
+        return True
+    if async_config.sdpg_feedback_source == "env_feedback":
+        return False
+    return "answer" in format_field_names(async_config.sdpg_hint_template)
+
+
+def reject_unsupported_env_sdpg(async_config, train_dataset=None) -> None:
+    """Refuse Causal Env-SDPG configurations that cannot run honestly: packed micro-batches (whose flattened scorer
+    refuses completion terms) and a missing answer column when the hint reads it."""
+    if not async_config.use_env_sdpg or async_config.sdpg_beta_base == 0.0:
+        return
+    if async_config.packed_microbatch_tokens is not None:
+        raise ValueError(
+            f"use_env_sdpg with sdpg_beta_base={async_config.sdpg_beta_base} is not supported with "
+            f"packed_microbatch_tokens={async_config.packed_microbatch_tokens}: _packed_logps refuses "
+            "_armed_completion_term and cannot pair completion logits row for row with the teacher pass. "
+            "Unset packed_microbatch_tokens, or set use_env_sdpg: false."
+        )
+    if train_dataset is None or not uses_env_sdpg_answer(async_config):
+        return
+    columns = getattr(train_dataset, "column_names", None)
+    if columns is None:
+        if is_global_main_process():
+            logger.warning(
+                f"train_dataset declares no columns, so the {ANSWER_KEY!r} column Causal Env-SDPG reads "
+                "for privileged teacher hints cannot be checked here."
+            )
+    elif ANSWER_KEY not in columns:
+        raise ValueError(
+            f"Causal Env-SDPG requires the {ANSWER_KEY!r} column in train_dataset "
+            f"(sdpg_feedback_source={async_config.sdpg_feedback_source!r}), but train_dataset carries "
+            f"{sorted(columns)}. Set answer_field to the dataset's answer column, switch to "
+            "sdpg_feedback_source='env_feedback', or set use_env_sdpg: false."
         )

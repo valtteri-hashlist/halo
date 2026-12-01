@@ -48,6 +48,7 @@ class TurnRow(NamedTuple):
     turn_routing: TurnRouting | None
     negative_only: bool = False
     candidates: CandidateLogprobs | None = None
+    turn_msg_idx: int | None = None
 
 
 def single_trajectory_row(tokenized: tuple[torch.Tensor, torch.Tensor, torch.Tensor]) -> list[TurnRow]:
@@ -204,10 +205,10 @@ class TrajectoryTokenizeMixin:
                 len(m.token_ids),
                 "a template re-render drift",
             ):
-                rows.append(self._sampled_turn_row(m, prompt_ids))
+                rows.append(self._sampled_turn_row(m, prompt_ids, turn_msg_idx=idx))
         return rows or single_trajectory_row(self._masked_trajectory_tensors())
 
-    def _sampled_turn_row(self, message, prompt_ids: list[int]) -> TurnRow:
+    def _sampled_turn_row(self, message, prompt_ids: list[int], *, turn_msg_idx: int | None = None) -> TurnRow:
         """All ids trained, with sampling log-probs where the engine returned one per id and routing under
         ``routing_replay='rollout'`` (a malformed payload recorded, so the raise stays rank-uniform)."""
         completion = list(message.token_ids)
@@ -231,6 +232,7 @@ class TrajectoryTokenizeMixin:
             turn_routing=turn_routing,
             negative_only=message.untrainable,
             candidates=message.candidates,
+            turn_msg_idx=turn_msg_idx,
         )
 
     def _tokenize_trajectory(self, result: RolloutResult) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:

@@ -101,6 +101,8 @@ class AsyncRolloutMixin:
     _adapter_sync: AdapterSync | None = None
     # ``False`` for an adapter-synced policy over a base no push carries, which forms no weight-sync group.
     _pushes_base = True
+    # Contexts of the round most recently popped by _acquire_prefetched_round (None on a miss or sync round).
+    _acquired_prefetch_contexts: list[dict | None] | None = None
 
     def _init_async_state(self):
         self._rollout_manager = None
@@ -124,6 +126,7 @@ class AsyncRolloutMixin:
         self._prefetch_misses = 0
         # The (prompts, contexts) of each submitted, unconsumed round, oldest first; trainer thread only.
         self._prefetch_pending: deque[tuple[list[str], list[dict | None]]] = deque()
+        self._acquired_prefetch_contexts = None
         self._resumed_prefetch_rounds: list[tuple[list[str], list[dict | None]]] = []
         self._prefetch_input_skips = 0
         # The step the sync path was last entered at, not the step the engines hold.
@@ -475,6 +478,7 @@ class AsyncRolloutMixin:
         """The oldest round once ``prefetch_depth`` are in flight, else ``None``: a cold step collects its own prompts
         and submits them too, deepening the pipeline. A round delivered as a failure is popped and the step collects
         its own."""
+        self._acquired_prefetch_contexts = None
         depth = self.async_config.prefetch_depth
         if self._prefetch_inflight < depth:
             self._prefetch_misses += 1
@@ -491,10 +495,11 @@ class AsyncRolloutMixin:
         except queue.Empty:
             self._prefetch_misses += 1
             return None
-        self._prefetch_pending.popleft()
+        _, contexts = self._prefetch_pending.popleft()
         if results is None:
             self._prefetch_misses += 1
             return None
+        self._acquired_prefetch_contexts = contexts
         self._prefetch_hits += 1
         logger.debug(f"Prefetch hit: using {len(results)} prefetched rollouts")
         return results
@@ -512,8 +517,9 @@ class AsyncRolloutMixin:
                 f"({self._rollout_engine_name} unreachable or the worker thread died)."
             )
             return None
-        self._prefetch_pending.popleft()
+        _, contexts = self._prefetch_pending.popleft()
         if results is not None:
+            self._acquired_prefetch_contexts = contexts
             logger.info(f"Prefetch miss: waited for {len(results)} in-flight rollouts")
         return results
 

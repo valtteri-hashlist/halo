@@ -7,7 +7,8 @@ import torch
 from trl import GRPOTrainer
 from trl.extras.profiling import profiling_context
 
-from halo.configs.grpo_environmental import AsyncRolloutConfig
+from halo.configs.grpo_environmental import AsyncRolloutConfig, EnvSDPGArguments
+from halo.data.collators.self_distill import hint_literal_bytes
 from halo.diagnostics.phase_timers import Phase
 from halo.environments.environment_base import EnvironmentBase
 from halo.environments.episodes.messages import task_prompt
@@ -30,11 +31,13 @@ from halo.trainers.grpo.environmental.environmental_rules import (
     reject_straddling_train_groups,
     reject_unread_grpo_knobs,
     reject_unresolved_forced_closes,
+    reject_unsupported_env_sdpg,
     reject_unsupported_score_centering,
     reject_unverified_carried_reasoning,
     reject_vespo_loss,
     reject_whole_trajectory_render_of_rewritten_view,
 )
+from halo.trainers.grpo.environmental.loss.causal_sdpg import CausalEnvSDPGMixin
 from halo.trainers.grpo.environmental.loss.centered_scoring import ScoreCenteringMixin
 from halo.trainers.grpo.environmental.loss.importance_sampling import ImportanceSamplingMixin
 from halo.trainers.grpo.environmental.loss.loss_forward_weights import LossForwardImportanceMixin
@@ -56,6 +59,7 @@ from halo.trainers.grpo.on_policy import GenerationRoundMixin, OnPolicyGRPOInitM
 from halo.trainers.grpo.phase_timing import PhaseTimedMixin
 from halo.trainers.grpo.rollout.completions_logging import DecoupledCompletionsLogMixin, unbounded_completion_logs
 from halo.trainers.grpo.row_span_stash import RowSpanStashMixin
+from halo.trainers.metrics.stored_metrics import StoredMetricsMixin
 from halo.trainers.metrics.world_metrics import WorldMetrics
 
 
@@ -95,10 +99,12 @@ class DistributedAsyncEnvironmentalGRPOTrainer(
     LossForwardImportanceMixin,
     ScoreCenteringMixin,
     PhaseTimedMixin,
+    CausalEnvSDPGMixin,
     ProtectedTokenEntropyMixin,
     ChunkedGRPOLogprobsMixin,
     RowSpanStashMixin,
     DecoupledCompletionsLogMixin,
+    StoredMetricsMixin,
     DistributedTrainerMixin,
     GRPOTrainer,
 ):
@@ -157,7 +163,9 @@ class DistributedAsyncEnvironmentalGRPOTrainer(
             "non-prompt columns, which pruning would strip); forcing it off. Set it explicitly in your GRPOConfig.",
         )
         reject_answerless_datasets(self._rollout_env, self.train_dataset, self.eval_dataset)
+        reject_unsupported_env_sdpg(self.async_config, self.train_dataset)
         reject_inert_reasoning_terms(self.async_config, self._rollout_env, self._level_reasoning_terms)
+        self._configure_env_sdpg()
         self._configure_rollout_state()
         self._configure_importance_sampling()
         reject_unread_grpo_knobs(self.args)
@@ -176,9 +184,9 @@ class DistributedAsyncEnvironmentalGRPOTrainer(
 
     @classmethod
     def declared_row_length(cls, training_config, *sources) -> int | None:
-        """``max_train_row_tokens``: a row over it leaves the batch. The turn and episode budgets bound only what the
-        model samples, and the tool and observation tokens of a multi-turn row ride beside it."""
-        return next(
+        """``max_train_row_tokens``: a row over it leaves the batch. When Causal Env-SDPG is active, adds the hint
+        template's literal bytes because the teacher forwards ``[prompt + hindsight + completion]``."""
+        row = next(
             (
                 int(cap)
                 for source in sources
@@ -186,6 +194,12 @@ class DistributedAsyncEnvironmentalGRPOTrainer(
             ),
             None,
         )
+        if row is None:
+            return None
+        sdpg = next((source for source in sources if isinstance(source, EnvSDPGArguments)), None)
+        if sdpg is not None and sdpg.use_env_sdpg and sdpg.sdpg_beta_base != 0.0:
+            return row + hint_literal_bytes(sdpg.sdpg_hint_template)
+        return row
 
     def _configure_rollout_state(self) -> None:
         cfg = self.async_config
@@ -267,10 +281,13 @@ class DistributedAsyncEnvironmentalGRPOTrainer(
         collects = not self._is_tp_follower()
         prefetches = collects and self._prefetch_enabled and mode == "train"
 
+        round_contexts = expanded_contexts if collects else None
         with profiling_context(self, "rollout_acquire"), self._phase_timers.span(Phase.ROLLOUT, "host"):
             rollout_results = None
             if prefetches:
                 rollout_results = self._acquire_prefetched_round()
+                if rollout_results is not None:
+                    round_contexts = self._acquired_prefetch_contexts
 
             # A wedged prefetch is fenced before the synchronous fallback: peers that hit are already
             # waiting here, and a full fallback round can outlast DIST_NCCL_TIMEOUT_MINUTES.
@@ -288,15 +305,28 @@ class DistributedAsyncEnvironmentalGRPOTrainer(
         # Every TP/ETP group rank tokenizes the leader's rollouts (a follower passes ``None``), or the in-forward
         # collectives deadlock.
         rollout_results = self._broadcast_object_from_tp_leader(rollout_results)
+        env_sdpg = self.async_config.use_env_sdpg and self.async_config.sdpg_beta_base > 0.0
+        if env_sdpg:
+            round_contexts = self._broadcast_object_from_tp_leader(round_contexts)
         if self._tool_call_watch is not None and self._tool_call_watch.armed:
             self._tool_call_watch.observe(rollout_results)
         # Counted once: the reasoning terms price these and the rollout metrics slice them.
         reasoning_tokens = [reasoning_token_counts(self._tokenizer, r.trajectory) for r in rollout_results]
 
         with profiling_context(self, "build_training_tensors"), self._phase_timers.span(Phase.BUILD, "host"):
-            result = self._build_training_tensors(
-                rollout_results, device, mode, len(inputs) - episodes, reasoning_tokens
-            )
+            if env_sdpg:
+                result = self._build_training_tensors(
+                    rollout_results,
+                    device,
+                    mode,
+                    len(inputs) - episodes,
+                    reasoning_tokens,
+                    expanded_contexts=round_contexts,
+                )
+            else:
+                result = self._build_training_tensors(
+                    rollout_results, device, mode, len(inputs) - episodes, reasoning_tokens
+                )
         self._log_rollout_metrics(rollout_results, mode, reasoning_tokens)
         return result
 

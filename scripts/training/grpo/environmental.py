@@ -103,8 +103,10 @@ from halo.runtime.collectives import barrier, combine_across_ranks
 from halo.runtime.consensus import rank0_verdict
 from halo.runtime.ranks import is_global_main_process
 from halo.trainers.grpo.environmental.environmental_rules import (
+    reject_unsupported_env_sdpg,
     reject_unsupported_score_centering,
     reject_whole_trajectory_render_of_rewritten_view,
+    uses_env_sdpg_answer,
 )
 from halo.trainers.grpo.environmental.trainer import DistributedAsyncEnvironmentalGRPOTrainer
 from halo.trainers.grpo.environmental.trajectory_tokenize import rollout_template_kwargs
@@ -289,13 +291,22 @@ def rollout_start_log(env_settings: dict, async_config: AsyncRolloutConfig) -> l
     ]
 
 
-def reject_missing_carried_columns(args: EnvironmentalGRPOScriptArguments, ds, *, sharded: bool) -> None:
+def reject_missing_carried_columns(
+    args: EnvironmentalGRPOScriptArguments, ds, *, sharded: bool, require_answer: bool = False
+) -> None:
     """COLLECTIVE when ``sharded`` (:func:`render_column_checks_across_ranks`). A renamed answer_field resolving to no
-    column is a typo, yielding a full RL run with no ground truth. The default spelling is not checked: the trainer
-    gates on the environment's requires_answer. prompt_field is the loader's conversation_field, already guarded."""
+    column is a typo, yielding a full RL run with no ground truth. The default spelling is checked here when
+    ``require_answer`` is set (e.g. Causal Env-SDPG reading ``{answer}``), else the trainer gates on the environment's
+    requires_answer. prompt_field is the loader's conversation_field, already guarded."""
     with render_column_checks_across_ranks(str(args.dataset), sharded=sharded):
+        if require_answer and not args.answer_field:
+            raise ValueError(
+                "Causal Env-SDPG requires answer_field to name the dataset's answer column when the hindsight hint "
+                "reads {answer}. Set answer_field, switch to sdpg_feedback_source='env_feedback', or set "
+                "use_env_sdpg: false."
+            )
         if args.answer_field:
-            if args.answer_field != DEFAULT_ANSWER_FIELD:
+            if require_answer or args.answer_field != DEFAULT_ANSWER_FIELD:
                 reject_missing_render_column(ds, str(args.dataset), "answer_field", args.answer_field)
             elif missing_render_column_splits(ds, args.answer_field) and is_global_main_process():
                 logger.warning(
@@ -384,6 +395,7 @@ def main():
     # The trainer refuses the same configs at construction; checked here, before the model load and the server
     # preflights.
     reject_unsupported_score_centering(async_config)
+    reject_unsupported_env_sdpg(async_config)
 
     # A throwaway env for the startup checks, built before any load so an unknown environment_type or a refused
     # environment_kwargs fails here.
@@ -427,7 +439,9 @@ def main():
     # process_dataset prunes to prompt/answer/context_fields, so an image column would vanish and train on text alone.
     with render_column_checks_across_ranks(str(args.dataset), sharded=dataset_presharded):
         reject_image_columns(ds, "Environmental GRPO")
-    reject_missing_carried_columns(args, ds, sharded=dataset_presharded)
+    reject_missing_carried_columns(
+        args, ds, sharded=dataset_presharded, require_answer=uses_env_sdpg_answer(async_config)
+    )
 
     # Trajectories are collated into padded batches.
     requested_attn = grpo_row_attn_implementation(

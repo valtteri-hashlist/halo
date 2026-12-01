@@ -18,6 +18,15 @@ from halo.environments.episodes.episode_keys import EPISODE_INVALID_REASON_KEY, 
 from halo.environments.rollouts.episode_loop import RolloutResult
 from halo.runtime.consensus import DeferredRankFailure, rank_max, reject_across_ranks
 from halo.runtime.ranks import is_global_main_process
+from halo.trainers.grpo.environmental.loss.causal_sdpg import (
+    OPD_DEAD_GROUP_RESCUED_FRAC_KEY,
+    OPD_FEEDBACK_TURN_FRAC_KEY,
+    OPD_LOSS_MASK_KEY,
+    TEACHER_PROMPT_IDS_KEY,
+    TEACHER_PROMPT_MASK_KEY,
+    build_causal_teacher_prompts,
+    env_sdpg_gate,
+)
 from halo.trainers.grpo.environmental.rollout_metrics import group_solve_counts
 from halo.trainers.grpo.environmental.rollout_routing import RolloutRouting, RowsReplay
 from halo.trainers.grpo.environmental.trajectory_tokenize import TurnRow, single_trajectory_row
@@ -184,12 +193,27 @@ class StepBatchMixin:
         mode: str,
         num_padding: int,
         reasoning_tokens: list[list[int]],
+        expanded_contexts: list[dict | None] | None = None,
     ) -> dict[str, torch.Tensor]:
         """The phases run in this order on every rank, and every collective sits behind a config- or mode-derived gate:
         a rank-dependent skip or early-out desyncs the world."""
         rows, turns_per_traj = self._rows_for_step(rollout_results, num_padding, device)
         # After tokenizing: an episode the template cannot re-render leaves the baseline the waiver reads.
         rewards = F.pad(self._build_rollout_rewards(rollout_results, reasoning_tokens, device, mode), (0, num_padding))
+        teacher_prompts = has_hindsight = None
+        if self._env_sdpg_active:
+            teacher_prompts, has_hindsight = build_causal_teacher_prompts(
+                rows,
+                turns_per_traj,
+                rollout_results,
+                expanded_contexts,
+                tokenizer=self._tokenizer,
+                context_limit=self._context_limit(),
+                template=self.async_config.sdpg_hint_template,
+                feedback_source=self.async_config.sdpg_feedback_source,
+                max_feedback_chars=self.async_config.sdpg_max_feedback_chars,
+                batch_errors=self._batch_errors,
+            )
         # Fences the row-shape failures tokenization recorded (a context overflow, a malformed routing payload).
         self._batch_errors.reject()
         # After the fence and ahead of every collective: the re-score never raises, but it must not sit between
@@ -198,10 +222,20 @@ class StepBatchMixin:
         if self._is_correction and self.async_config.isr_engine_reference and mode == "train":
             engine_logps = self._rescore_rows_on_engine(rows, turns_per_traj)
         num_dummy_rows = self._pad_rows_across_ranks(rows, engine_logps, device)
+        if teacher_prompts is not None and num_dummy_rows:
+            teacher_prompts.extend(row.prompt_ids for row in rows[-num_dummy_rows:])
+            has_hindsight.extend([False] * num_dummy_rows)
         batch_rows = TrajectoryRowMap(
             rollout_results, turns_per_traj, num_dummy_rows, self.async_config.train_on_sampled_tokens
         )
         step = self._stack_rows(rows, device)
+        teacher_prompt_ids = teacher_prompt_mask = has_hindsight_tensor = None
+        if teacher_prompts is not None:
+            teacher_prompt_ids = pad(teacher_prompts, padding_value=self.pad_token_id, padding_side="left")
+            teacher_prompt_mask = pad(
+                [torch.ones_like(p, dtype=torch.bool) for p in teacher_prompts], padding_value=0, padding_side="left"
+            )
+            has_hindsight_tensor = torch.tensor(has_hindsight, device=device, dtype=torch.bool)
         rollout_routing = self._assemble_rollout_routing(rows, step, mode)
         # Config- and mode-gated, so every rank agrees the bin count or none does.
         plan = (
@@ -224,6 +258,18 @@ class StepBatchMixin:
         completion_mask, tool_mask, loss_mask, num_items_in_batch = self._narrow_masks_and_normalizer(
             batch_rows, step, episode_state == 1, num_generations, local_advantages, mode
         )
+        opd_loss_mask = None
+        if has_hindsight_tensor is not None:
+            opd_loss_mask, completion_mask = self._build_env_sdpg_masks(
+                batch_rows,
+                step,
+                episode_state == 1,
+                num_generations,
+                local_advantages,
+                has_hindsight_tensor,
+                tool_mask,
+                mode,
+            )
         if scores.kl_clamped is not None:
             self._world_metrics.fraction(KL_CLAMP_FRAC_KEY, *kl_clamp_counts(scores.kl_clamped, loss_mask))
         if mode == "train" and not scores.fused:
@@ -241,6 +287,7 @@ class StepBatchMixin:
             traj_advantages,
             num_generations,
             mode,
+            opd_loss_mask=opd_loss_mask,
         )
 
         result = {
@@ -255,6 +302,10 @@ class StepBatchMixin:
             IMPORTANCE_RATIO_KEY: scores.ratio,
             "num_items_in_batch": num_items_in_batch,
         }
+        if opd_loss_mask is not None:
+            result[TEACHER_PROMPT_IDS_KEY] = teacher_prompt_ids
+            result[TEACHER_PROMPT_MASK_KEY] = teacher_prompt_mask
+            result[OPD_LOSS_MASK_KEY] = opd_loss_mask
         if scores.fused:
             result = self._with_loss_forward_inputs(result, step, scores)
         if step.topk_ids is not None:
@@ -621,6 +672,58 @@ class StepBatchMixin:
         num_items_in_batch = gathered_num_items(loss_mask, self.accelerator.gather)
         return completion_mask, tool_mask, loss_mask, num_items_in_batch
 
+    def _build_env_sdpg_masks(
+        self,
+        rows: TrajectoryRowMap,
+        step: StepRows,
+        valid_mask: torch.Tensor,
+        num_generations: int,
+        advantages: torch.Tensor,
+        has_hindsight: torch.Tensor,
+        tool_mask: torch.Tensor,
+        mode: str,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Separate ``opd_loss_mask`` constructed before degenerate-group drops so 0/G dead-start groups stay active
+        for OPD when ``sdpg_rescue_degenerate_groups`` is enabled, while GRPO's ``tool_mask`` and DAPO normalizer
+        remain untouched. Keeps ``completion_mask`` attention-valid wherever GRPO or OPD trains tokens."""
+        device = step.completion_mask.device
+        valid_rows = rows.to_rows(valid_mask)
+        drop_opd = ~valid_rows
+        degenerate_rows = None
+        if mode == "train":
+            if self.args.mask_truncated_completions:
+                truncated = torch.tensor(
+                    [bool(r.trajectory and r.trajectory.truncated) for r in rows.rollout_results],
+                    device=device,
+                    dtype=torch.bool,
+                )
+                drop_opd = drop_opd | rows.to_rows(truncated)
+            env_rewards = torch.tensor([r.total_reward for r in rows.rollout_results], device=device)
+            degenerate = degenerate_group_mask(env_rewards, num_generations, valid_mask=valid_mask)
+            degenerate_rows = rows.to_rows(degenerate)
+            if self.async_config.drop_degenerate_groups and not self.async_config.sdpg_rescue_degenerate_groups:
+                drop_opd = drop_opd | degenerate_rows
+
+        raw_trainable = step.tool_mask.bool() & (~step.negative_only).unsqueeze(1)
+        (opd_loss_mask,) = narrow_loss_masks(drop_opd | ~has_hindsight, raw_trainable)
+        opd_loss_mask = env_sdpg_gate(opd_loss_mask, advantages, self.async_config.sdpg_gate_mode)
+        completion_mask = step.completion_mask & (
+            tool_mask.any(dim=1, keepdim=True) | opd_loss_mask.any(dim=1, keepdim=True)
+        )
+
+        valid_trainable = valid_rows & step.tool_mask.any(dim=1) & ~step.negative_only
+        self._world_metrics.fraction(
+            OPD_FEEDBACK_TURN_FRAC_KEY, (valid_trainable & has_hindsight).sum(), valid_trainable.sum()
+        )
+        if degenerate_rows is not None:
+            dead_trainable = degenerate_rows & valid_trainable
+            self._world_metrics.fraction(
+                OPD_DEAD_GROUP_RESCUED_FRAC_KEY,
+                (dead_trainable & opd_loss_mask.any(dim=1)).sum(),
+                dead_trainable.sum(),
+            )
+        return opd_loss_mask, completion_mask
+
     def _apply_token_mass_balance(
         self,
         local_advantages: torch.Tensor,
@@ -656,6 +759,7 @@ class StepBatchMixin:
         traj_advantages: torch.Tensor,
         num_generations: int,
         mode: str,
+        opd_loss_mask: torch.Tensor | None = None,
     ) -> torch.Tensor:
         """COLLECTIVE. Returns the per-row advantages the breaker left."""
         rollout_results = rows.rollout_results
@@ -684,7 +788,9 @@ class StepBatchMixin:
         # Every rank arrives here once per step: the one collective over the step's rank-local counts.
         self._world_metrics.flush(self._metrics[mode])
         if mode == "train":
-            self._track_zero_gradient_round(local_advantages, scores.ratio, loss_mask, rollout_results)
+            self._track_zero_gradient_round(
+                local_advantages, scores.ratio, loss_mask, rollout_results, opd_loss_mask=opd_loss_mask
+            )
         return local_advantages
 
     def _track_zero_gradient_round(
@@ -693,6 +799,7 @@ class StepBatchMixin:
         ratio: torch.Tensor | None,
         loss_mask: torch.Tensor,
         rollout_results: list[RolloutResult],
+        opd_loss_mask: torch.Tensor | None = None,
     ) -> None:
         """COLLECTIVE. A run whose rounds have carried no policy gradient so far raises once
         ``zero_gradient_round_limit`` come in a row, as the empty-step halt reads validity only, so a run whose valid
@@ -702,6 +809,8 @@ class StepBatchMixin:
         trained = loss_mask.bool() & (advantages != 0).unsqueeze(1)
         if ratio is not None:
             trained = trained & (ratio > 0)
+        if opd_loss_mask is not None and self._opd_beta() > 0.0:
+            trained = trained | opd_loss_mask.bool()
         (tokens,) = world_sums([trained.sum()])
         self._metrics["train"][ZERO_GRADIENT_ROUND_KEY].append(float(tokens == 0))
         if tokens:
