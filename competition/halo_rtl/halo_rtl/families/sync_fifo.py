@@ -365,7 +365,7 @@ def build_task(
     ae_thresh: int = params["ae_thresh"]
     cnt_w = int(math.log2(depth)) + 1
 
-    module_name = f"sync_fifo_{data_w}x{depth}_{'fwft' if fwft else 'reg'}"
+    module_name = f"sync_fifo_{data_w}x{depth}_{'fwft' if fwft else 'reg'}_af{af_thresh}_ae{ae_thresh}"
     ports = _ports(data_w, cnt_w, fwft)
     gold_rtl = _render_rtl(module_name, params)
 
