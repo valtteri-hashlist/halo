@@ -7,6 +7,7 @@ one Inkling-2-Small attention call at 8,192 tokens runs forward and backward fas
 at 2,048 tokens its bf16 gradients are no further from the fp64 eager attention's than the bf16 eager attention's."""
 
 import time
+from unittest import mock
 
 import torch
 import transformers.models.inkling2.modeling_inkling2 as inkling2_modeling
@@ -15,6 +16,7 @@ from halo.models.attention.inkling2_relative_flex import (
     INKLING2_RELATIVE_FLEX,
     inkling2_relative_flex_attention,
     register_inkling2_relative_flex,
+    warm_inkling2_relative_flex_kernels,
 )
 from halo.models.families.inkling2 import apply_inkling2_patches
 from tests.common.harness import gpu_test_main, record_check
@@ -229,6 +231,62 @@ def check_bf16_against_fp64() -> None:
     )
 
 
+def check_batched_matches_row_by_row(family: str = "inkling2_text") -> None:
+    """Batched B=1,2,4 (unpadded shared broadcast mask and padded per-row mask) match row-by-row B=1 outputs and
+    gradients on CUDA."""
+    model = _model(family)
+    _use(model, INKLING2_RELATIVE_FLEX)
+    generator = torch.Generator(device=DEV).manual_seed(11)
+    for batch in (1, 2, 4):
+        input_ids = torch.randint(3, model.config.vocab_size, (batch, SEVERAL_TILES), device=DEV, generator=generator)
+        masks: list[torch.Tensor | None] = [None]
+        if batch > 1:
+            padded = torch.ones_like(input_ids)
+            padded[-1, :19] = 0
+            padded[0, -13:] = 0
+            masks.append(padded)
+        for mask in masks:
+            batched_logits, batched_grads = _forward_backward(model, input_ids, attention_mask=mask)
+            row_logits, row_grads = [], {}
+            for row in range(batch):
+                row_mask = None if mask is None else mask[row : row + 1]
+                logits_r, grads_r = _forward_backward(model, input_ids[row : row + 1], attention_mask=row_mask)
+                row_logits.append(logits_r)
+                for name, grad in grads_r.items():
+                    row_grads[name] = row_grads.get(name, 0) + grad
+            expected = torch.cat(row_logits, dim=0)
+            real = torch.ones_like(input_ids, dtype=torch.bool) if mask is None else mask.bool()
+            gap = ((batched_logits - expected)[real].abs().max() / expected[real].abs().max()).item()
+            name, grad_gap = _max_gap(batched_grads, row_grads)
+            kind = "padded" if mask is not None else "unpadded"
+            log(f"  {family} B={batch} ({kind}): logits gap {gap:.2e}, worst grad gap {grad_gap:.2e} ({name})")
+            assert gap < TOLERANCE, f"{family} B={batch} ({kind}) logits gap {gap:.2e}"
+            assert grad_gap < TOLERANCE, f"{family} B={batch} ({kind}) {name} grad gap {grad_gap:.2e}"
+
+
+def check_warmed_batches_compile_nothing() -> None:
+    """After ``warm_inkling2_relative_flex_kernels``, dynamic batch sizes (1, 2, 3, 4) in both unpadded and padded
+    layouts compile zero new graphs on CUDA."""
+    torch._dynamo.reset()
+    model = _model("inkling2_loop_text").to(torch.bfloat16).train()
+    _use(model, INKLING2_RELATIVE_FLEX)
+    warm_inkling2_relative_flex_kernels(model, dtype=torch.bfloat16, device=torch.device(DEV))
+    generator = torch.Generator(device=DEV).manual_seed(17)
+    with mock.patch.object(torch._dynamo.config, "error_on_recompile", True):
+        for batch, seq, padded in ((1, 200, False), (2, 200, False), (3, 300, False), (4, 160, True), (3, 77, True)):
+            ids = torch.randint(3, model.config.vocab_size, (batch, seq), device=DEV, generator=generator)
+            mask = None
+            if padded:
+                mask = torch.ones_like(ids)
+                mask[-1, :9] = 0
+            for train in (True, False):
+                model.zero_grad(set_to_none=True)
+                with torch.set_grad_enabled(train):
+                    logits = model(input_ids=ids, attention_mask=mask, use_cache=False).logits
+                if train:
+                    logits.float().square().mean().backward()
+
+
 @gpu_test_main(exact_world_size=1, prefix="inkling2_relative_flex", partial_state=False)
 def run(ctx) -> dict:
     apply_inkling2_patches()
@@ -241,6 +299,11 @@ def run(ctx) -> dict:
     record_check(
         checks, "mini_packed_documents_stay_apart", lambda: check_packed_documents_stay_apart("inkling2_loop_text")
     )
+    record_check(checks, "batched_matches_row_by_row", check_batched_matches_row_by_row)
+    record_check(
+        checks, "mini_batched_matches_row_by_row", lambda: check_batched_matches_row_by_row("inkling2_loop_text")
+    )
+    record_check(checks, "warmed_batches_compile_nothing", check_warmed_batches_compile_nothing)
     record_check(checks, "speed_and_memory", check_speed_and_memory)
     record_check(checks, "bf16_against_fp64", check_bf16_against_fp64)
     return {"checks": checks}

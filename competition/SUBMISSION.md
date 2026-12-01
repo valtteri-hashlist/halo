@@ -5,38 +5,40 @@ update this file in the same commit as the manifest, and state no number here th
 
 ## Track
 
-- Track: <!-- for example opt-gemma or ft-gpt-oss -->
-- Model: <!-- its Hub ID, for example openai/gpt-oss-20b: the same value as extra.model in submission.yaml -->
-- Category (optimization tracks): <!-- data-processing | tokenization | sft-step-time | async-rl | weight-sync | other -->
-- Reference row (optimization tracks): <!-- the row ID, the same value as extra.reference_row in submission.yaml -->
-- Best-use tracks: <!-- modal, baseten, nebius, openrouter, firecrawl, lovable, white-circle, or none -->
-- Team lead: <!-- @github-handle -->
-- Branch of the public fork that holds the final code: <!-- for example work -->
+- Track: `opt-inkling`
+- Model: `thinkingmachines/Inkling-2-Mini`
+- Category (optimization tracks): `sft-step-time`
+- Reference row (optimization tracks): `inkling2-mini-sft-lora-1gpu`
+- Best-use tracks: none
+- Team lead: `@valtteri-hashlist`
+- Branch of the public fork that holds the final code: `opt-inkling`
 
 ## What changed and why
 
-<!-- Three to six sentences: what you changed, where in Halo, and why it is better. -->
+1. **Batched FlexAttention (`halo/models/attention/inkling2_relative_flex.py`)**: Replaces the sequential per-row FlexAttention loop with a single batched `_compiled_flex` launch over all `B` rows. Unpadded batches sharing one `position_ids` row reuse a single broadcast `B=None` `BlockMask`, while padded or per-row `position_ids` batches build one dynamic `B=batch` `BlockMask`. `warm_inkling2_relative_flex_kernels` warms `batch == 1` plus dynamic `batch > 1` (shared and per-row) in both training and forward-only modes so no rank recompiles mid-run.
+2. **Fused Triton softcapped SwiGLU (`halo/kernels/fused_glu.py`, `halo/distributed/expert_parallel/families/inkling2.py`)**: Adds `GluCombine.softcapped_silu` (`softcap(gate, gate_cap) * sigmoid(gate) * softcap(up, up_cap)` in fp32, forward and analytical backward) in Halo's row-strided Triton GLU kernel for both unpacked and packed `[gate | up]` layouts. Wiring it into `EPInkling2MoELayer` (inherited by `EPInkling2LoopMoELayer`) eliminates the eager fp32 intermediate buffers and elementwise kernel chain across all 48 layer calls on Inkling-2-Mini and Inkling-2-Small, and warms automatically inside `_warm_expert_kernels`.
 
 ## Result
 
-<!-- The headline number without and with your change, the unit, and the conditions that fix it: GPU type and
-count, model, sequence length, batch size, seed, repeats. Then one line per measured point, slowdowns included. -->
+GPU reference benchmarks (`compare.py run inkling2-mini-sft-lora-1gpu`) have not been run yet; `result` fields in `competition/submission.yaml` remain empty until measured.
 
 ## How to reproduce
 
 ```bash
-# the one command from run.command in submission.yaml
+python scripts/benchmarks/reference/compare.py measure inkling2-mini-sft-lora-1gpu --point 4096x1
 ```
 
-<!-- GPUs it needs, the GPU type you measured on, and how many minutes it takes. -->
+Requires 1 GPU on the public Halo image (hardware and wall-clock minutes pending measurement).
 
 ## What it builds on
 
-<!-- Anyone else's published work you reused, with links, or "nothing". The same entries as builds_on. -->
+Nothing beyond Halo's existing `inkling2_relative_flex` and `fused_glu` kernels.
 
 ## Limits
 
-<!-- Where it does not help, what it costs, what you did not test. -->
+- Batched FlexAttention only accelerates `batch > 1`; `batch == 1` keeps the single-row path.
+- Fused softcapped SwiGLU runs on CUDA in `EPInkling2MoELayer` / `EPInkling2LoopMoELayer` (and falls back to eager under `HALO_FUSED_GLU=0` or on CPU).
+- GPU benchmarks and full CUDA parity tests are pending execution on a GPU host.
 
 ## Acknowledgment
 

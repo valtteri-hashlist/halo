@@ -11,16 +11,27 @@ import torch.nn.functional as F
 from transformers.activations import ACT2FN
 from transformers.models.gemma4.configuration_gemma4 import Gemma4TextConfig
 from transformers.models.gemma4.modeling_gemma4 import Gemma4TextExperts
+from transformers.models.inkling2.configuration_inkling2 import Inkling2TextConfig
+from transformers.models.inkling2.modeling_inkling2 import Inkling2SparseMoeBlock
+from transformers.models.inkling2_loop.configuration_inkling2_loop import Inkling2LoopTextConfig
+from transformers.models.inkling2_loop.modeling_inkling2_loop import Inkling2LoopSparseMoeBlock
 from transformers.models.mistral4.configuration_mistral4 import Mistral4Config
 from transformers.models.mistral4.modeling_mistral4 import Mistral4Experts
 
 from halo.distributed.expert_parallel.families.gemma4 import EPGemma4MoELayer
 from halo.distributed.expert_parallel.families.gpt_oss import EPGptOssMoELayer
+from halo.distributed.expert_parallel.families.inkling2 import EPInkling2LoopMoELayer, EPInkling2MoELayer
 from halo.distributed.expert_parallel.families.roster import ep_layer_classes
 from halo.distributed.expert_parallel.moe_layer.layer import EPMoELayerBase
 from halo.distributed.expert_parallel.moe_layer.shared_experts_layer import EPSharedExpertsMoELayerBase
 from halo.kernels import fused_glu
-from halo.kernels.fused_glu import GluCombine, is_gelu_tanh_activation, is_silu_activation, resolve_fused_glu_mul
+from halo.kernels.fused_glu import (
+    GluCombine,
+    is_gelu_tanh_activation,
+    is_silu_activation,
+    resolve_fused_glu_mul,
+    softcapped_silu_mul_eager,
+)
 from tests.common.parallelism import single_process_ep_config
 
 E, K, H, M = 4, 2, 8, 16
@@ -182,6 +193,59 @@ def test_gptoss_glu_combine_name_follows_the_switch(monkeypatch):
     assert layer._glu_combine_name() == "gptoss"
     monkeypatch.setattr(fused_glu, "_FUSED_GLU_ENABLED", False)
     assert layer._glu_combine_name() == "eager"
+
+
+@pytest.mark.parametrize(
+    ("config_cls", "block_cls", "ep_cls"),
+    [
+        (Inkling2TextConfig, Inkling2SparseMoeBlock, EPInkling2MoELayer),
+        (Inkling2LoopTextConfig, Inkling2LoopSparseMoeBlock, EPInkling2LoopMoELayer),
+    ],
+)
+def test_inkling2_layers_latch_fused_softcapped_silu_matching_upstream(config_cls, block_cls, ep_cls, monkeypatch):
+    config = config_cls(
+        vocab_size=64,
+        hidden_size=H,
+        moe_intermediate_size=M,
+        n_routed_experts=E,
+        num_experts_per_tok=K,
+        num_hidden_layers=1,
+        num_attention_heads=2,
+        num_key_value_heads=1,
+        mlp_gate_softcap=4.0,
+        mlp_up_softcap=25.0,
+    )
+    block = block_cls(config)
+    for parameter in block.parameters():
+        nn.init.normal_(parameter, std=0.02)
+    layer = ep_cls(block, single_process_ep_config(E)).cpu()
+    assert layer._fused_glu_mul == GluCombine.softcapped_silu(4.0, 25.0)
+    monkeypatch.setattr(fused_glu, "_FUSED_GLU_ENABLED", True)
+    assert layer._glu_combine_name() == "softcapped_silu"
+    monkeypatch.setattr(fused_glu, "_FUSED_GLU_ENABLED", False)
+    assert layer._glu_combine_name() == "eager"
+    monkeypatch.setattr(fused_glu, "_FUSED_GLU_ENABLED", True)
+
+    for dtype in (torch.float32, torch.bfloat16):
+        base = torch.randn(7, 2 * M, dtype=dtype) * 5.0
+        ref_in = base.clone().requires_grad_(True)
+        got_in = base.clone().requires_grad_(True)
+        ref_out = block.experts.act_fn(*ref_in.chunk(2, dim=-1))
+        got_out = layer._glu_combine_packed(got_in)
+        torch.testing.assert_close(got_out, ref_out, rtol=0, atol=0)
+        grad = torch.randn_like(ref_out)
+        ref_out.backward(grad)
+        got_out.backward(grad)
+        torch.testing.assert_close(got_in.grad, ref_in.grad, rtol=0, atol=0)
+        torch.testing.assert_close(
+            softcapped_silu_mul_eager(*base.chunk(2, dim=-1), 4.0, 25.0), ref_out.detach(), rtol=0, atol=0
+        )
+
+
+@pytest.mark.parametrize(("gate_cap", "up_cap"), [(0.0, 25.0), (-4.0, 25.0), (4.0, 0.0), (4.0, -1.0)])
+def test_softcapped_silu_rejects_non_positive_softcaps(gate_cap, up_cap):
+    with pytest.raises(ValueError, match="positive softcaps"):
+        GluCombine.softcapped_silu(gate_cap, up_cap)
 
 
 if __name__ == "__main__":

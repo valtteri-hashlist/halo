@@ -19,12 +19,14 @@ from halo.kernels.fused_glu import (
     gptoss_glu_eager,
     silu_mul_eager,
     silu_then_clamp_mul_eager,
+    softcapped_silu_mul_eager,
 )
 from tests.common.harness import gpu_test_main, record_check
 from tests.common.numerics import max_abs_rel_err
 from tests.common.rank_log import log
 
 DIM, ALPHA, LIMIT = 2880, 1.702, 7.0
+GATE_SOFTCAP, UP_SOFTCAP = 4.0, 25.0
 # Device memory the int64-offset case needs to hold its >2**31-element tensors.
 LARGE_NUMEL_MIN_GIB = 110
 STANDARD_PAIRS = ((GluCombine.silu(), silu_mul_eager), (GluCombine.gelu_tanh(), gelu_tanh_mul_eager))
@@ -61,8 +63,12 @@ def test_standard_glu_matches_eager(combine, eager_fn, dtype, tol):
 PACKED_DTYPE_TOLS = ((torch.float32, 1e-5), (torch.bfloat16, 2e-2))
 PACKED_WIDTHS = (704, 2112, 5)
 # Bound 2.0 against inputs of scale 3 fires both clamps on every row.
-PACKED_CLAMPED = (GluCombine.clamped_silu(2.0), GluCombine.clamped_silu(2.0, clamp_activated=True))
-PACKED_CLAMPED_WIDTHS = (1536, 5)
+PACKED_CLAMPED = (
+    GluCombine.clamped_silu(2.0),
+    GluCombine.clamped_silu(2.0, clamp_activated=True),
+    GluCombine.softcapped_silu(GATE_SOFTCAP, UP_SOFTCAP),
+)
+PACKED_CLAMPED_WIDTHS = (1536, 2304, 5)
 
 
 def test_fused_gate_up_layouts_match_eager(combine, eager_fn, dtype, tol, width):
@@ -225,6 +231,53 @@ def test_up_plus_one_is_all_that_separates_the_two_pre_activation_variants():
     torch.testing.assert_close(difference, torch.nn.functional.silu(gate.clamp(max=LIMIT)), rtol=0, atol=2e-4)
 
 
+def test_softcapped_silu_matches_eager(dtype, tol):
+    """Fused softcapped SwiGLU (unpacked and packed) matches the fp32 eager formula across Inkling-2's shapes and
+    saturating inputs."""
+    combine = GluCombine.softcapped_silu(GATE_SOFTCAP, UP_SOFTCAP)
+    for width in (2304, 5):
+        generator = torch.Generator(device="cuda").manual_seed(width)
+        for n in (1, 17, 333, 4096):
+            # Scale 8 exercises both the linear region and softcap saturation on gate (4) and up (25).
+            base = torch.randn(n, 2 * width, generator=generator, device="cuda", dtype=dtype) * 8.0
+            grad = torch.randn(n, width, generator=generator, device="cuda", dtype=dtype)
+            ref_in = base.clone().requires_grad_(True)
+            ref_out = softcapped_silu_mul_eager(*ref_in.chunk(2, dim=-1), GATE_SOFTCAP, UP_SOFTCAP)
+            ref_out.backward(grad)
+            for call in (combine.packed, lambda gu: combine(*gu.chunk(2, dim=-1))):
+                got_in = base.clone().requires_grad_(True)
+                got_out = call(got_in)
+                got_out.backward(grad)
+                assert max_abs_rel_err(got_out, ref_out) < tol
+                assert max_abs_rel_err(got_in.grad, ref_in.grad) < tol
+
+
+def test_softcapped_silu_honours_every_cap_pair_in_one_process():
+    """``gate_softcap`` and ``up_softcap`` are runtime arguments, so different pairs reuse one compiled binary."""
+    width = 2304
+    kernels = (fused_glu._glu_fwd_kernel, fused_glu._glu_bwd_kernel)
+    for kernel in kernels:
+        kernel.device_caches.clear()
+    generator = torch.Generator(device="cuda").manual_seed(42)
+    base = torch.randn(64, 2 * width, generator=generator, device="cuda", dtype=torch.float32) * 8.0
+    grad = torch.randn(64, width, generator=generator, device="cuda", dtype=torch.float32)
+    warm = None
+    for gate_cap, up_cap in ((4.0, 25.0), (0.5, 0.3), (12.0, 3.0)):
+        ref_in = base.clone().requires_grad_(True)
+        got_in = base.clone().requires_grad_(True)
+        ref_out = softcapped_silu_mul_eager(*ref_in.chunk(2, dim=-1), gate_cap, up_cap)
+        got_out = GluCombine.softcapped_silu(gate_cap, up_cap).packed(got_in)
+        ref_out.backward(grad)
+        got_out.backward(grad)
+        assert max_abs_rel_err(got_out, ref_out) < 1e-5
+        assert max_abs_rel_err(got_in.grad, ref_in.grad) < 1e-5
+        compiled = [_compiled_binaries(kernel) for kernel in kernels]
+        if warm is None:
+            warm = compiled
+        else:
+            assert compiled == warm, "changing softcap values compiled a new binary"
+
+
 def test_the_switch_runs_every_combine_eagerly_on_cuda():
     """``HALO_FUSED_GLU=0`` is the documented escape: no combine may reach a Triton kernel, and each returns its eager
     reference."""
@@ -236,6 +289,9 @@ def test_the_switch_runs_every_combine_eagerly_on_cuda():
         GluCombine.clamped_silu(LIMIT): clamped_silu_mul_eager(gate, up, LIMIT),
         GluCombine.clamped_silu(LIMIT, clamp_activated=True): silu_then_clamp_mul_eager(gate, up, LIMIT),
         GluCombine.gptoss(ALPHA, LIMIT): gptoss_glu_eager(gate, up, ALPHA, LIMIT),
+        GluCombine.softcapped_silu(GATE_SOFTCAP, UP_SOFTCAP): softcapped_silu_mul_eager(
+            gate, up, GATE_SOFTCAP, UP_SOFTCAP
+        ),
     }
     assert {combine.name for combine in eager_forms} == {
         "silu",
@@ -243,6 +299,7 @@ def test_the_switch_runs_every_combine_eagerly_on_cuda():
         "clamped_silu",
         "silu_then_clamp",
         "gptoss",
+        "softcapped_silu",
     }
 
     def no_kernel(*_args):
@@ -338,6 +395,17 @@ def run(ctx) -> dict:
             f"clamped_glu_subgradient_at_the_bound[{variant.name}]",
             lambda: test_clamped_glu_subgradient_at_the_bound(variant),
         )
+    for dtype, tol in CLAMPED_DTYPE_TOLS:
+        record_check(
+            checks,
+            f"softcapped_silu_matches_eager[{dtype}]",
+            lambda: test_softcapped_silu_matches_eager(dtype, tol),
+        )
+    record_check(
+        checks,
+        "softcapped_silu_honours_every_cap_pair_in_one_process",
+        test_softcapped_silu_honours_every_cap_pair_in_one_process,
+    )
     record_check(
         checks,
         "up_plus_one_is_all_that_separates_the_two_pre_activation_variants",
