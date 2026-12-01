@@ -1,0 +1,129 @@
+# Track ft-gemma: Causal Env-SDPG on Halo-RTL (google/gemma-4-26B-A4B-it, LoRA r=64).
+
+# --- Model ---
+model_name_or_path: google/gemma-4-26B-A4B-it
+chat_template: jinja-templates/gemma4/gemma4-reasoning-effort.jinja
+force_chat_template: true
+attn_implementation: sdpa
+
+# --- Parallelism ---
+expert_parallel_size: 1
+fsdp_reshard_after_forward: false
+
+# --- LoRA (r=64, language-model attention projections) ---
+use_peft: true
+lora_r: 64
+lora_alpha: 128
+lora_target_modules:
+- q_proj
+- k_proj
+- v_proj
+- o_proj
+
+# --- Environment ---
+environment_type: halo_rtl
+max_turns: 10
+environment_kwargs:
+  eda_timeout_s: 20.0
+  lint_shaping_weight: 0.0
+  synth_shaping_weight: 0.0
+  submission_shaping_weight: 0.0
+
+# --- Rewards ---
+rewards:
+  - source: environment
+
+# --- Dataset ---
+dataset:
+- /mnt/halo/rl_datasets/train.jsonl
+prompt_field: prompt
+answer_field: answer
+context_fields:
+- module_name
+- testbench_sv
+- starter_code
+- family
+- mode
+- difficulty
+
+# --- Ray Workers ---
+rollout_actor_budget: 32
+max_concurrent_rollouts: 32
+
+# --- vLLM Server ---
+rollout_backend: vllm
+rollout_server_url: "http://127.0.0.1:8000"
+rollout_group_port: 51216
+rollout_connection_timeout: 300.0
+request_timeout: 300.0
+max_retries: 1
+episode_timeout: 900.0
+
+# --- Rollout Generation ---
+rollout_temperature: 1.0
+rollout_top_p: 1.0
+rollout_max_tokens: 4096
+rollout_max_episode_tokens: 24576
+enable_prefetch: false
+
+# --- Sequence Lengths ---
+max_prompt_length: null
+max_train_row_tokens: 16384
+
+# --- Causal Env-SDPG Objective ---
+use_env_sdpg: true
+sdpg_beta_base: 0.5
+sdpg_beta_warmup_steps: 5
+sdpg_loss: reverse_kl
+sdpg_temperature: 1.0
+sdpg_feedback_source: both
+sdpg_gate_mode: all_valid
+sdpg_rescue_degenerate_groups: true
+sdpg_max_feedback_chars: 2048
+sdpg_log_token_kl_diagnostics: true
+
+num_generations: 8
+use_chunked_grpo_logprobs: true
+loss_type: dapo
+beta: 0.0
+num_iterations: 1
+epsilon: 0.2
+isr_geo_band_min: 0.92
+isr_geo_band_max: 1.08
+isr_veto_min: 1.0e-4
+isr_opsm_delta: 0.08
+skip_update_masked_frac: 0.5
+scale_rewards_std_floor: 0.2
+scale_rewards: batch
+drop_degenerate_groups: true
+balance_token_mass: true
+top_entropy_quantile: 1.0
+mask_truncated_completions: false
+
+# --- Training ---
+per_device_train_batch_size: 1
+gradient_accumulation_steps: 16
+max_steps: 60
+learning_rate: 1.0e-05
+lr_scheduler_type: cosine
+warmup_steps: 5
+seed: 42
+
+# --- Optimization ---
+moe_balancing: none
+gradient_checkpointing: true
+gradient_checkpointing_kwargs:
+  use_reentrant: true
+fp32_grad_reduce: true
+
+# --- Output ---
+output_dir: /mnt/halo/rl_runs/gemma4-26b-rtl-causal-sdpg
+save_strategy: steps
+save_steps: 20
+save_total_limit: 4
+save_only_model: true
+
+# --- Logging ---
+logging_steps: 1
+logging_first_step: true
+report_to: ["none"]

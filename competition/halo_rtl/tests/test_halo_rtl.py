@@ -193,7 +193,7 @@ endmodule
         ):
             self.assertIn(required, methods, f"Missing required Halo method: {required}")
         self.assertNotIn("_compute_reward", methods)
-        self.assertIn('register_environment"]("halo_rtl"', env_src)
+        self.assertIn('_register_environment("halo_rtl"', env_src)
         self.assertIn('info["sdpg_feedback"]', env_src)
         self.assertEqual(len(RTL_TOOLS_OPENAI_SCHEMA), 5)
 
