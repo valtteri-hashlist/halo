@@ -14,6 +14,7 @@ import json
 import math
 import os
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Any
@@ -52,6 +53,7 @@ def _call_openai_chat(
     seed: int,
     max_tokens: int,
     timeout_s: float,
+    extra_body: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     url = base_url.rstrip("/") + "/chat/completions"
     body: dict[str, Any] = {
@@ -63,13 +65,19 @@ def _call_openai_chat(
         "max_tokens": max_tokens,
         "seed": seed,
     }
+    if extra_body:
+        body.update(extra_body)
     data = json.dumps(body).encode("utf-8")
     headers = {"Content-Type": "application/json"}
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
     req = urllib.request.Request(url, data=data, headers=headers, method="POST")
-    with urllib.request.urlopen(req, timeout=timeout_s) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+    try:
+        with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        err_body = exc.read().decode("utf-8", errors="replace")[:1000]
+        raise RuntimeError(f"HTTP {exc.code} from {url}: {err_body}") from exc
 
 
 def run_episode(
@@ -84,6 +92,8 @@ def run_episode(
     temperature: float,
     max_tokens: int,
     timeout_s: float,
+    extra_body: dict[str, Any] | None = None,
+    include_messages: bool = False,
 ) -> dict[str, Any]:
     """Execute one multi-turn RTL episode in an isolated workspace and grade it."""
     tools = resolve_eda_tools()
@@ -98,6 +108,7 @@ def run_episode(
     tool_calls_count = 0
     turns_used = 0
     t0 = time.monotonic()
+    recorded_messages: list[dict[str, Any]] | None = None
 
     try:
         if backend == "gold":
@@ -122,6 +133,7 @@ def run_episode(
                 {"role": "system", "content": DEFAULT_SYSTEM_PROMPT},
                 {"role": "user", "content": task["prompt"]},
             ]
+            recorded_messages = messages
             for turn in range(max_turns):
                 turns_used = turn + 1
                 resp = _call_openai_chat(
@@ -134,6 +146,7 @@ def run_episode(
                     seed=seed,
                     max_tokens=max_tokens,
                     timeout_s=timeout_s,
+                    extra_body=extra_body,
                 )
                 usage = resp.get("usage") or {}
                 prompt_tokens += int(usage.get("prompt_tokens", 0))
@@ -141,13 +154,13 @@ def run_episode(
                 choice = (resp.get("choices") or [{}])[0]
                 msg = choice.get("message") or {}
                 tcalls = msg.get("tool_calls") or []
-                messages.append(
-                    {
-                        "role": "assistant",
-                        "content": msg.get("content") or "",
-                        **({"tool_calls": tcalls} if tcalls else {}),
-                    }
-                )
+                assistant_entry: dict[str, Any] = {
+                    "role": "assistant",
+                    "content": msg.get("content") or "",
+                }
+                if tcalls:
+                    assistant_entry["tool_calls"] = tcalls
+                messages.append(assistant_entry)
                 if not tcalls:
                     break
                 for tc in tcalls[:5]:
@@ -173,7 +186,7 @@ def run_episode(
 
         report = ws.last_report if (ws.submitted and ws.last_report is not None) else ws.grade()
         elapsed_s = time.monotonic() - t0
-        return {
+        rec: dict[str, Any] = {
             "task_id": task["task_id"],
             "family": task["family"],
             "mode": task["mode"],
@@ -193,6 +206,10 @@ def run_episode(
             "elapsed_s": round(elapsed_s, 3),
             "sdpg_feedback": format_sdpg_feedback(report),
         }
+        if include_messages and recorded_messages is not None:
+            rec["messages"] = recorded_messages
+            rec["final_rtl"] = ws.current_rtl()
+        return rec
     finally:
         ws.close()
 
@@ -228,7 +245,10 @@ def aggregate_split(episodes: list[dict[str, Any]], seeds: list[int]) -> dict[st
     families = sorted({e["family"] for e in episodes})
     per_family = {fam: _stats([e for e in episodes if e["family"] == fam]) for fam in families}
     per_mode = {m: _stats([e for e in episodes if e["mode"] == m]) for m in sorted({e["mode"] for e in episodes})}
-    return {"overall": overall, "per_family": per_family, "per_mode": per_mode}
+    per_difficulty = {
+        d: _stats([e for e in episodes if e["difficulty"] == d]) for d in sorted({e["difficulty"] for e in episodes})
+    }
+    return {"overall": overall, "per_family": per_family, "per_mode": per_mode, "per_difficulty": per_difficulty}
 
 
 def render_markdown_report(results: dict[str, Any]) -> str:
@@ -281,6 +301,8 @@ def evaluate_task_list(
     max_tokens: int,
     timeout_s: float,
     concurrency: int,
+    extra_body: dict[str, Any] | None = None,
+    include_messages: bool = False,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     jobs = [(task, seed) for task in tasks for seed in seeds]
     episodes: list[dict[str, Any]] = []
@@ -298,6 +320,8 @@ def evaluate_task_list(
                 temperature=temperature,
                 max_tokens=max_tokens,
                 timeout_s=timeout_s,
+                extra_body=extra_body,
+                include_messages=include_messages,
             )
             for task, seed in jobs
         ]
@@ -324,9 +348,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--timeout-s", type=float, default=120.0)
     parser.add_argument("--concurrency", type=int, default=8)
     parser.add_argument("--limit", type=int, default=None, help="Optional cap on tasks per split for quick smoke runs")
+    parser.add_argument("--extra-body", type=str, default=None, help="Optional JSON dict merged into chat requests")
+    parser.add_argument("--save-trajectories", type=Path, default=None, help="Optional JSONL path for full transcripts")
     parser.add_argument("--out-json", type=Path, required=True)
     parser.add_argument("--out-md", type=Path, default=None)
     args = parser.parse_args(argv)
+    extra_body = json.loads(args.extra_body) if args.extra_body else None
 
     splits_input: dict[str, list[dict[str, Any]]] = {}
     eval_rows = load_jsonl(args.eval_jsonl)
@@ -350,6 +377,7 @@ def main(argv: list[str] | None = None) -> int:
 
     summary_splits: dict[str, Any] = {}
     episode_logs: dict[str, list[dict[str, Any]]] = {}
+    traj_rows: list[dict[str, Any]] = []
     for sname, tlist in splits_input.items():
         agg, eps = evaluate_task_list(
             tlist,
@@ -363,9 +391,18 @@ def main(argv: list[str] | None = None) -> int:
             max_tokens=args.max_tokens,
             timeout_s=args.timeout_s,
             concurrency=args.concurrency,
+            extra_body=extra_body,
+            include_messages=args.save_trajectories is not None,
         )
         summary_splits[sname] = agg
-        episode_logs[sname] = eps
+        if args.save_trajectories is not None:
+            stripped: list[dict[str, Any]] = []
+            for ep in eps:
+                traj_rows.append({"split": sname, **ep})
+                stripped.append({k: v for k, v in ep.items() if k not in ("messages", "final_rtl")})
+            episode_logs[sname] = stripped
+        else:
+            episode_logs[sname] = eps
 
     payload = {
         "model": args.model,
@@ -378,6 +415,11 @@ def main(argv: list[str] | None = None) -> int:
     }
     args.out_json.parent.mkdir(parents=True, exist_ok=True)
     args.out_json.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    if args.save_trajectories is not None:
+        args.save_trajectories.parent.mkdir(parents=True, exist_ok=True)
+        with args.save_trajectories.open("w", encoding="utf-8") as fh:
+            for row in traj_rows:
+                fh.write(json.dumps(row, ensure_ascii=False) + "\n")
 
     md = render_markdown_report(payload)
     if args.out_md is not None:
