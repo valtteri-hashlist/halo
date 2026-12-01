@@ -15,6 +15,7 @@ import transformers.models.nemotron_h_omni.modeling_nemotron_h_omni as omni_mode
 import transformers.models.radio.modeling_radio as radio_modeling
 from torch import nn
 
+from halo.kernels.mamba_ssd import ssd_chunk_scan
 from halo.models.attention.tensor_memo import TensorMemo
 from halo.models.gradient_checkpointing import patch_layer_forward
 from halo.models.row_documents import row_documents
@@ -182,6 +183,29 @@ def _document_chunk_scan(
         "dt_limit": dt_limit,
     }
     with torch.autocast(hidden_states.device.type, enabled=False):
+        if hidden_states.is_cuda and chunk_size >= 16 and (chunk_size & (chunk_size - 1)) == 0:
+            if seq_idx is not None and (initial_states is not None or return_final_states):
+                layout = _row_layout(seq_idx)
+                if sum(map(len, layout.lengths_per_row)) > hidden_states.shape[0]:
+                    raise ValueError(
+                        "A row holding several documents has no one state to carry through a cache; seq_idx marks "
+                        "training rows, which take none."
+                    )
+            return ssd_chunk_scan(
+                hidden_states,
+                dt,
+                A,
+                B,
+                C,
+                chunk_size,
+                D=D,
+                dt_bias=dt_bias,
+                initial_states=initial_states,
+                dt_softplus=dt_softplus,
+                dt_limit=dt_limit,
+                return_final_states=return_final_states,
+                seq_idx=seq_idx,
+            )
         layout = None if seq_idx is None else _row_layout(seq_idx)
         if layout is not None and sum(map(len, layout.lengths_per_row)) > hidden_states.shape[0]:
             if initial_states is not None or return_final_states:
