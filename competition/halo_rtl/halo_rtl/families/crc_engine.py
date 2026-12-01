@@ -343,7 +343,10 @@ def build_task(
     reflect_out: bool = params["reflect_out"]
     check_mode: bool = params["check_mode"]
 
-    module_name = f"crc{crc_w}_d{data_w}_{poly_name.lower()}{'_chk' if check_mode else ''}"
+    module_name = (
+        f"crc{crc_w}_d{data_w}_{poly_name.lower()}_r{int(reflect_in)}{int(reflect_out)}"
+        f"_i{init_val & 0xFF:02x}_x{xor_out & 0xFF:02x}{'_chk' if check_mode else ''}"
+    )
     ports = _ports(crc_w, data_w, check_mode)
     gold_rtl = _render_rtl(module_name, params)
 
