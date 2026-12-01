@@ -185,6 +185,7 @@ def _document_chunk_scan(
     with torch.autocast(hidden_states.device.type, enabled=False):
         if (
             hidden_states.is_cuda
+            and hidden_states.dtype in (torch.bfloat16, torch.float16)
             and chunk_size >= 16
             and (chunk_size & (chunk_size - 1)) == 0
             and hidden_states.shape[-1] <= 64
