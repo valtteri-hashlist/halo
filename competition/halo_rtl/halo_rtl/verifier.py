@@ -35,12 +35,13 @@ _FORBIDDEN_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
 _COMMENT_BLOCK_RE = re.compile(r"/\*.*?\*/", re.DOTALL)
 _COMMENT_LINE_RE = re.compile(r"//[^\n]*")
 _VERILATOR_DIAG_RE = re.compile(r"^%(Error|Warning(?:-[A-Z0-9_]+)?):\s*(.*)$")
-_YOSYS_LATCH_RE = re.compile(r"Warning:\s+Latch inferred for signal\s+`([^']+)'")
+_YOSYS_LATCH_RE = re.compile(r"(?:Warning:\s+Latch inferred|Creating latch)\s+for\s+(?:signal\s+)?`?([^'\s]+)'?")
 _YOSYS_LOOP_RE = re.compile(r"Warning:\s+Found logic loop.*")
 _YOSYS_UNDRIVEN_RE = re.compile(r"Warning:\s+Wire\s+([^\s]+)\s+is used but has no driver")
 _YOSYS_MULTIDRIVEN_RE = re.compile(r"Warning:\s+multiple conflicting drivers.*")
-_YOSYS_CELL_LINE_RE = re.compile(r"^\s+(\d+)\s+(\$[a-zA-Z0-9_]+)\s*$")
-_YOSYS_TOTAL_CELLS_RE = re.compile(r"^\s+(\d+)\s+cells\s*$")
+_YOSYS_CELL_LINE_COUNT_FIRST_RE = re.compile(r"^\s+(\d+)\s+(\$[a-zA-Z0-9_]+)\s*$")
+_YOSYS_CELL_LINE_NAME_FIRST_RE = re.compile(r"^\s+(\$[a-zA-Z0-9_]+)\s+(\d+)\s*$")
+_YOSYS_TOTAL_CELLS_RE = re.compile(r"^\s+(?:(\d+)\s+cells|Number of cells:\s+(\d+))\s*$")
 _PASS_RE = re.compile(r"^PASS\s+total_cycles=(\d+)\s+checks=(\d+)\s*$")
 _FAIL_RE = re.compile(r"^FAIL\s+mismatches=(\d+)\s+total_cycles=(\d+)\s+checks=(\d+)\s*$")
 _MISMATCH_RE = re.compile(r"^MISMATCH\s+(.*)$")
@@ -428,11 +429,16 @@ def run_yosys_synth(
                 multidriven.append(s)
             m_tot = _YOSYS_TOTAL_CELLS_RE.match(line)
             if m_tot:
-                total_cells = int(m_tot.group(1))
-            m_cell = _YOSYS_CELL_LINE_RE.match(line)
-            if m_cell:
-                cnt, ctype = int(m_cell.group(1)), m_cell.group(2)
+                total_cells = int(m_tot.group(1) or m_tot.group(2))
+            m_cell_cf = _YOSYS_CELL_LINE_COUNT_FIRST_RE.match(line)
+            if m_cell_cf:
+                cnt, ctype = int(m_cell_cf.group(1)), m_cell_cf.group(2)
                 cell_counts[ctype] = cell_counts.get(ctype, 0) + cnt
+            else:
+                m_cell_nf = _YOSYS_CELL_LINE_NAME_FIRST_RE.match(line)
+                if m_cell_nf:
+                    ctype, cnt = m_cell_nf.group(1), int(m_cell_nf.group(2))
+                    cell_counts[ctype] = cell_counts.get(ctype, 0) + cnt
 
         latch_cells = sum(cnt for ctype, cnt in cell_counts.items() if ctype in LATCH_CELL_TYPES)
         ff_cells = sum(cnt for ctype, cnt in cell_counts.items() if ctype in FF_CELL_TYPES)
