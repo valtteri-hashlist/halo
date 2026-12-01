@@ -3,6 +3,7 @@
 
 import functools
 import logging
+from collections.abc import Sequence
 from typing import Any
 
 import torch
@@ -168,6 +169,64 @@ def format_causal_hindsight_hint(
     return privileged_hint(template, answer=answer_text, feedback=feedback_text, outcome=outcome)
 
 
+def _turn_tool_names(result: RolloutResult, turn_msg_idx: int | None) -> list[str]:
+    """Tool names invoked by the assistant message at ``turn_msg_idx`` (empty if none or unavailable)."""
+    if turn_msg_idx is None or result.trajectory is None:
+        return []
+    messages = result.trajectory.messages
+    if turn_msg_idx < 0 or turn_msg_idx >= len(messages):
+        return []
+    names: list[str] = []
+    for call in messages[turn_msg_idx].tool_calls or ():
+        if not isinstance(call, dict):
+            continue
+        fn = call.get("function")
+        name = fn.get("name") if isinstance(fn, dict) else call.get("name")
+        if isinstance(name, str) and name:
+            names.append(name)
+    return names
+
+
+def _special_token_ids(tokenizer) -> set[int]:
+    """All special/control token IDs registered on ``tokenizer`` (e.g. ``<|end|>``, ``<|channel|>``, ``<channel|>``)."""
+    ids: set[int] = set()
+    for tid in getattr(tokenizer, "all_special_ids", ()) or ():
+        if isinstance(tid, int):
+            ids.add(tid)
+    added = getattr(tokenizer, "added_tokens_decoder", None)
+    if isinstance(added, dict):
+        for tid, tok in added.items():
+            if isinstance(tid, int) and getattr(tok, "special", False):
+                ids.add(tid)
+    return ids
+
+
+def mask_sdpg_control_tokens(
+    opd_loss_mask: torch.Tensor,
+    completion_ids: torch.Tensor,
+    tokenizer,
+    *,
+    header_prefix_tokens: int = 3,
+) -> torch.Tensor:
+    """Zero ``opd_loss_mask`` on special chat-template control tokens and on the opening channel header
+    (``pos < header_prefix_tokens`` for rows starting with a special token, e.g. ``<|channel|>analysis<|message|>``)."""
+    special_ids = _special_token_ids(tokenizer)
+    if not special_ids or completion_ids.numel() == 0:
+        return opd_loss_mask
+    special_tensor = torch.tensor(sorted(special_ids), dtype=completion_ids.dtype, device=completion_ids.device)
+    is_special = torch.isin(completion_ids, special_tensor)
+    keep = ~is_special
+    if header_prefix_tokens > 0 and completion_ids.size(1) > 0:
+        starts_special = is_special[:, 0]
+        if bool(starts_special.any()):
+            prefix_width = min(header_prefix_tokens, completion_ids.size(1))
+            keep = keep.clone()
+            keep[starts_special, :prefix_width] = False
+    if opd_loss_mask.dtype == torch.bool:
+        return opd_loss_mask & keep
+    return opd_loss_mask * keep.to(opd_loss_mask.dtype)
+
+
 def build_causal_teacher_prompts(
     rows: list[TurnRow],
     turns_per_traj: list[int],
@@ -180,6 +239,7 @@ def build_causal_teacher_prompts(
     feedback_source: EnvSDPGFeedbackSource,
     max_feedback_chars: int,
     batch_errors,
+    exclude_tools: Sequence[str] = (),
 ) -> tuple[list[torch.Tensor], list[bool]]:
     """Per-row teacher prompt token tensors (``[prompt + hindsight]``) and hindsight-availability flags. Context
     overflows and context-count mismatches are recorded on ``batch_errors`` so all ranks fail uniformly at the fence."""
@@ -193,6 +253,7 @@ def build_causal_teacher_prompts(
     teacher_prompts: list[torch.Tensor] = []
     has_hindsight: list[bool] = []
     boundary_ids = _resolve_user_turn_boundary_ids(tokenizer)
+    excluded = frozenset(exclude_tools)
     offset = 0
     num_episodes = len(rollout_results)
     for ep_idx, turn_count in enumerate(turns_per_traj):
@@ -213,6 +274,12 @@ def build_causal_teacher_prompts(
                 teacher_prompts.append(row.prompt_ids)
                 has_hindsight.append(False)
                 continue
+            if excluded:
+                turn_tools = _turn_tool_names(result, row.turn_msg_idx)
+                if turn_tools and all(name in excluded for name in turn_tools):
+                    teacher_prompts.append(row.prompt_ids)
+                    has_hindsight.append(False)
+                    continue
             feedback = (
                 None
                 if feedback_source == "answer"

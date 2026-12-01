@@ -26,6 +26,7 @@ from halo.trainers.grpo.environmental.loss.causal_sdpg import (
     TEACHER_PROMPT_MASK_KEY,
     build_causal_teacher_prompts,
     env_sdpg_gate,
+    mask_sdpg_control_tokens,
 )
 from halo.trainers.grpo.environmental.rollout_metrics import group_solve_counts
 from halo.trainers.grpo.environmental.rollout_routing import RolloutRouting, RowsReplay
@@ -213,6 +214,7 @@ class StepBatchMixin:
                 feedback_source=self.async_config.sdpg_feedback_source,
                 max_feedback_chars=self.async_config.sdpg_max_feedback_chars,
                 batch_errors=self._batch_errors,
+                exclude_tools=self.async_config.sdpg_exclude_tools,
             )
         # Fences the row-shape failures tokenization recorded (a context overflow, a malformed routing payload).
         self._batch_errors.reject()
@@ -707,6 +709,8 @@ class StepBatchMixin:
         raw_trainable = step.tool_mask.bool() & (~step.negative_only).unsqueeze(1)
         (opd_loss_mask,) = narrow_loss_masks(drop_opd | ~has_hindsight, raw_trainable)
         opd_loss_mask = env_sdpg_gate(opd_loss_mask, advantages, self.async_config.sdpg_gate_mode)
+        if self.async_config.sdpg_mask_control_tokens:
+            opd_loss_mask = mask_sdpg_control_tokens(opd_loss_mask, step.completion_ids, self._tokenizer)
         completion_mask = step.completion_mask & (
             tool_mask.any(dim=1, keepdim=True) | opd_loss_mask.any(dim=1, keepdim=True)
         )

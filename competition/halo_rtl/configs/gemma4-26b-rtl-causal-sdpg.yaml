@@ -81,7 +81,7 @@ max_train_row_tokens: 20480
 
 # --- Causal Env-SDPG Objective ---
 use_env_sdpg: true
-sdpg_beta_base: 0.15
+sdpg_beta_base: 0.10
 sdpg_beta_warmup_steps: 5
 sdpg_loss: reverse_kl
 sdpg_temperature: 1.0
@@ -90,6 +90,14 @@ sdpg_gate_mode: zero_or_failed
 sdpg_rescue_degenerate_groups: true
 sdpg_max_feedback_chars: 2048
 sdpg_log_token_kl_diagnostics: true
+sdpg_exclude_tools:
+- run_lint
+- run_sim
+- run_synth
+- read_rtl
+- read_spec
+- submit_rtl
+sdpg_mask_control_tokens: true
 
 num_generations: 8
 use_chunked_grpo_logprobs: true

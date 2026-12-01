@@ -239,6 +239,8 @@ class EnvSDPGArguments(SDPGArguments):
         "sdpg_rescue_degenerate_groups",
         "sdpg_max_feedback_chars",
         "sdpg_log_token_kl_diagnostics",
+        "sdpg_exclude_tools",
+        "sdpg_mask_control_tokens",
     )
 
     use_env_sdpg: bool = field(
@@ -291,6 +293,22 @@ class EnvSDPGArguments(SDPGArguments):
             "visualization."
         },
     )
+    sdpg_exclude_tools: list[str] = field(
+        default_factory=list,
+        metadata={
+            "help": "Tool names excluded from Causal Env-SDPG hindsight distillation (action-class causal masking). "
+            "Assistant turns whose tool calls all belong to this set (e.g. epistemic verification tools whose future "
+            "outputs appear in the hindsight prompt) keep opd_loss_mask=0 while synthesis/edit turns keep dense credit."
+        },
+    )
+    sdpg_mask_control_tokens: bool = field(
+        default=True,
+        metadata={
+            "help": "Mask special/chat-template control tokens (e.g. thinking-close <|end|>/<channel|>, channel "
+            "headers) out of opd_loss_mask so hindsight KL transfers domain credit without suppressing tool-call or "
+            "reasoning-close framing."
+        },
+    )
 
     def _validate_fields(self) -> None:
         owner = type(self).__name__
@@ -299,7 +317,14 @@ class EnvSDPGArguments(SDPGArguments):
             use_env_sdpg=self.use_env_sdpg,
             sdpg_rescue_degenerate_groups=self.sdpg_rescue_degenerate_groups,
             sdpg_log_token_kl_diagnostics=self.sdpg_log_token_kl_diagnostics,
+            sdpg_mask_control_tokens=self.sdpg_mask_control_tokens,
         )
+        if not isinstance(self.sdpg_exclude_tools, list) or any(
+            not isinstance(name, str) or not name.strip() for name in self.sdpg_exclude_tools
+        ):
+            raise ValueError(
+                f"{owner}: sdpg_exclude_tools must be a list of non-empty tool names, got {self.sdpg_exclude_tools!r}"
+            )
         if not self.use_env_sdpg:
             reject_non_default_args("Environmental GRPO with use_env_sdpg off", self, *self.ENV_SDPG_TUNABLES)
         if self.sdpg_feedback_source not in get_args(EnvSDPGFeedbackSource):

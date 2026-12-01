@@ -30,6 +30,7 @@ from halo.trainers.grpo.environmental.loss.causal_sdpg import (
     env_sdpg_gate,
     extract_causal_feedback,
     format_causal_hindsight_hint,
+    mask_sdpg_control_tokens,
 )
 from halo.trainers.grpo.environmental.step_batch import ZERO_GRADIENT_ROUND_KEY, BatchBuildFence
 from halo.trainers.grpo.environmental.trainer import DistributedAsyncEnvironmentalGRPOTrainer
@@ -609,6 +610,99 @@ def test_build_causal_teacher_prompts_splices_hint_before_assistant_header():
     assert dec0.index("[Hindsight]") < dec0.index("</U><A>")
     assert dec1.endswith("<T>err</T><A>") and "[Hindsight]" in dec1
     assert dec1.index("[Hindsight]") < dec1.index("</U><A>")
+
+
+def test_build_causal_teacher_prompts_excludes_epistemic_tool_turns():
+    messages = [
+        Message.user("Fix Verilog module"),
+        Message.assistant(
+            "",
+            tool_calls=[{"id": "c1", "type": "function", "function": {"name": "write_rtl", "arguments": "{}"}}],
+            token_ids=[11, 12],
+            prompt_token_ids=[65, 66],
+        ),
+        Message.tool("Wrote rtl.sv", tool_call_id="c1", name="write_rtl"),
+        Message.assistant(
+            "",
+            tool_calls=[{"id": "c2", "type": "function", "function": {"name": "run_sim", "arguments": "{}"}}],
+            token_ids=[13, 14],
+            prompt_token_ids=[65, 66, 67],
+        ),
+        Message.tool("FAIL mismatch at cycle 5", tool_call_id="c2", name="run_sim"),
+        Message.assistant(
+            "",
+            tool_calls=[
+                {"id": "c3", "type": "function", "function": {"name": "write_rtl", "arguments": "{}"}},
+                {"id": "c4", "type": "function", "function": {"name": "run_lint", "arguments": "{}"}},
+            ],
+            token_ids=[15, 16],
+            prompt_token_ids=[65, 66, 67, 68],
+        ),
+    ]
+    res = RolloutResult(
+        prompt="Fix Verilog module",
+        trajectory=Trajectory(
+            messages=messages,
+            total_reward=0.0,
+            done=True,
+            info={SDPG_FEEDBACK_INFO_KEY: "VERDICT: FAIL"},
+        ),
+        total_reward=0.0,
+        metrics={SOLVE_RATE_KEY: 0.0},
+    )
+    rows = [
+        TurnRow(torch.tensor([65, 66]), torch.tensor([11, 12]), torch.tensor([1, 1]), None, None, turn_msg_idx=1),
+        TurnRow(torch.tensor([65, 66, 67]), torch.tensor([13, 14]), torch.tensor([1, 1]), None, None, turn_msg_idx=3),
+        TurnRow(
+            torch.tensor([65, 66, 67, 68]), torch.tensor([15, 16]), torch.tensor([1, 1]), None, None, turn_msg_idx=5
+        ),
+    ]
+    errors = BatchBuildFence()
+    prompts, has_hint = build_causal_teacher_prompts(
+        rows,
+        [3],
+        [res],
+        [None],
+        tokenizer=_CharTokenizer(),
+        context_limit=4096,
+        template=ENV_SDPG_HINT_TEMPLATE,
+        feedback_source="env_feedback",
+        max_feedback_chars=256,
+        batch_errors=errors,
+        exclude_tools=["run_lint", "run_sim"],
+    )
+    assert errors.reason is None
+    # Pure write_rtl turn and mixed write_rtl+run_lint turn keep hindsight; pure run_sim turn is masked out.
+    assert has_hint == [True, False, True]
+    assert torch.equal(prompts[1], rows[1].prompt_ids)
+    assert prompts[0].numel() > rows[0].prompt_ids.numel()
+    assert prompts[2].numel() > rows[2].prompt_ids.numel()
+
+
+def test_mask_sdpg_control_tokens_zeros_special_and_channel_header():
+    class _SpecialTokenizer(_CharTokenizer):
+        all_special_ids = [900, 901, 902]  # e.g. <|channel|>, <|message|>, <|end|>
+
+    # Row 0 starts with special <|channel|> (900), followed by 'analysis' (50), <|message|> (901), body (65, 66), <|end|> (902), body (67).
+    # Row 1 has plain tokens (65..70) with a special <|end|> (902) in the middle.
+    comp_ids = torch.tensor(
+        [
+            [900, 50, 901, 65, 66, 902, 67],
+            [65, 66, 67, 902, 68, 69, 70],
+        ],
+        dtype=torch.long,
+    )
+    mask = torch.ones_like(comp_ids, dtype=torch.bool)
+    masked = mask_sdpg_control_tokens(mask, comp_ids, _SpecialTokenizer())
+    assert masked[0].tolist() == [False, False, False, True, True, False, True]
+    assert masked[1].tolist() == [True, True, True, False, True, True, True]
+
+
+def test_env_sdpg_rejects_invalid_exclude_tools():
+    with pytest.raises(ValueError, match="sdpg_exclude_tools"):
+        AsyncRolloutConfig(use_env_sdpg=True, sdpg_beta_base=0.1, sdpg_exclude_tools=[""])
+    with pytest.raises(ValueError, match="use_env_sdpg"):
+        AsyncRolloutConfig(use_env_sdpg=False, sdpg_exclude_tools=["run_sim"])
 
 
 if __name__ == "__main__":

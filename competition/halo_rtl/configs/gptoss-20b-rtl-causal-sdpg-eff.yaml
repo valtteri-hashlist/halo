@@ -36,17 +36,17 @@ environment_kwargs:
   submission_shaping_weight: 0.0
   reasoning_effort: random
   reasoning_effort_profiles:
-    low: {reasoning_budget: 2000, reasoning_price: 0.03}
-    medium: {reasoning_budget: 4000, reasoning_price: 0.02}
-    high: {reasoning_budget: 6000, reasoning_price: 0.01}
+    low: {reasoning_budget: 6000, reasoning_price: 0.004}
+    medium: {reasoning_budget: 12000, reasoning_price: 0.002}
+    high: {reasoning_budget: 24000, reasoning_price: 0.001}
 
 # --- Rewards (add White Circle `source: whitecircle` `view: full` terms once policy IDs are provisioned) ---
 rewards:
   - source: environment
 
-# --- Dataset (114 audited clean-room hard synthetic RTL tasks across 8 disjoint families) ---
+# --- Dataset (204 audited clean-room hard synthetic RTL tasks across 8 disjoint families) ---
 dataset:
-- /mnt/halo/rl_datasets/train_clean.jsonl
+- /mnt/halo/rl_datasets/train_clean_v2_204.jsonl
 prompt_field: prompt
 answer_field: answer
 context_fields:
@@ -79,8 +79,8 @@ rollout_top_p: 1.0
 rollout_stop_tokens: ["<|call|>"]
 rollout_max_tokens: 6144
 rollout_max_episode_tokens: 32768
-reasoning_price_cap: 0.25
-reasoning_floor: 0.10
+reasoning_price_cap: 0.15
+reasoning_floor: 0.25
 enable_prefetch: false
 
 # --- Sequence Lengths ---
@@ -89,7 +89,7 @@ max_train_row_tokens: 20480
 
 # --- Causal Env-SDPG Objective ---
 use_env_sdpg: true
-sdpg_beta_base: 0.15
+sdpg_beta_base: 0.10
 sdpg_beta_warmup_steps: 5
 sdpg_loss: reverse_kl
 sdpg_temperature: 1.0
@@ -98,6 +98,14 @@ sdpg_gate_mode: zero_or_failed
 sdpg_rescue_degenerate_groups: true
 sdpg_max_feedback_chars: 2048
 sdpg_log_token_kl_diagnostics: true
+sdpg_exclude_tools:
+- run_lint
+- run_sim
+- run_synth
+- read_rtl
+- read_spec
+- submit_rtl
+sdpg_mask_control_tokens: true
 
 num_generations: 8
 use_chunked_grpo_logprobs: true
