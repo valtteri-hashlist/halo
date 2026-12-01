@@ -28,6 +28,11 @@ environment_kwargs:
   lint_shaping_weight: 0.0
   synth_shaping_weight: 0.0
   submission_shaping_weight: 0.0
+  reasoning_effort: random
+  reasoning_effort_profiles:
+    low: {reasoning_budget: 2500, reasoning_price: 0.03}
+    medium: {reasoning_budget: 5000, reasoning_price: 0.02}
+    high: {reasoning_budget: 8000, reasoning_price: 0.01}
 
 # --- Rewards ---
 rewards:
@@ -62,8 +67,12 @@ episode_timeout: 900.0
 # --- Rollout Generation ---
 rollout_temperature: 1.0
 rollout_top_p: 1.0
-rollout_max_tokens: 6144
+rollout_max_tokens: 8192
+rollout_max_answer_tokens: 2048
 rollout_max_episode_tokens: 32768
+rollout_reasoning_end_token: "<channel|>"
+reasoning_price_cap: 0.25
+reasoning_floor: 0.10
 enable_prefetch: false
 
 # --- Sequence Lengths ---
