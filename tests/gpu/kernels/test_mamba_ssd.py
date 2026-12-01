@@ -13,11 +13,17 @@ from tests.common.numerics import fro_rel_err
 
 def _inputs(batch: int, seq_len: int, n_heads: int, head_dim: int, n_groups: int, state_size: int, dtype: torch.dtype):
     gen = torch.Generator(device="cuda").manual_seed(1234 + seq_len)
-    hidden = torch.randn(batch, seq_len, n_heads, head_dim, device="cuda", dtype=dtype, generator=gen, requires_grad=True)
+    hidden = torch.randn(
+        batch, seq_len, n_heads, head_dim, device="cuda", dtype=dtype, generator=gen, requires_grad=True
+    )
     dt = (torch.randn(batch, seq_len, n_heads, device="cuda", dtype=dtype, generator=gen) - 2.5).requires_grad_(True)
     A = (-0.1 * torch.arange(1, n_heads + 1, device="cuda", dtype=torch.float32)).requires_grad_(True)
-    B = torch.randn(batch, seq_len, n_groups, state_size, device="cuda", dtype=dtype, generator=gen, requires_grad=True)
-    C = torch.randn(batch, seq_len, n_groups, state_size, device="cuda", dtype=dtype, generator=gen, requires_grad=True)
+    B = torch.randn(
+        batch, seq_len, n_groups, state_size, device="cuda", dtype=dtype, generator=gen, requires_grad=True
+    )
+    C = torch.randn(
+        batch, seq_len, n_groups, state_size, device="cuda", dtype=dtype, generator=gen, requires_grad=True
+    )
     D = torch.linspace(0.5, 1.5, n_heads, device="cuda", dtype=dtype).requires_grad_(True)
     dt_bias = torch.linspace(-1.0, 1.0, n_heads, device="cuda", dtype=dtype).requires_grad_(True)
     return hidden, dt, A, B, C, D, dt_bias
@@ -40,7 +46,17 @@ def test_ssd_matches_grouped_scan_fp32_unaligned():
         hidden, dt, A, B, C, 64, D=D, dt_bias=dt_bias, initial_states=init, dt_softplus=True, return_final_states=True
     )
     rout, rfin = nemotron_h._grouped_chunk_scan(
-        rh, rdt, rA, rB, rC, 64, D=rD, dt_bias=rbias, initial_states=init_ref, dt_softplus=True, dt_limit=(0.0, float("inf"))
+        rh,
+        rdt,
+        rA,
+        rB,
+        rC,
+        64,
+        D=rD,
+        dt_bias=rbias,
+        initial_states=init_ref,
+        dt_softplus=True,
+        dt_limit=(0.0, float("inf")),
     )
 
     assert fro_rel_err(out, rout) < 1e-4, f"out rel {fro_rel_err(out, rout)}"
