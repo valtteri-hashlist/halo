@@ -601,7 +601,7 @@ def test_build_causal_teacher_prompts_splices_hint_before_assistant_header():
         max_feedback_chars=256,
         batch_errors=errors,
     )
-    assert errors._errors == []
+    assert errors.reason is None
     assert has_hint == [True, True]
     dec0 = "".join(chr(i) for i in prompts[0].tolist())
     dec1 = "".join(chr(i) for i in prompts[1].tolist())
