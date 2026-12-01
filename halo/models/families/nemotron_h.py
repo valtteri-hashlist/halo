@@ -183,7 +183,13 @@ def _document_chunk_scan(
         "dt_limit": dt_limit,
     }
     with torch.autocast(hidden_states.device.type, enabled=False):
-        if hidden_states.is_cuda and chunk_size >= 16 and (chunk_size & (chunk_size - 1)) == 0:
+        if (
+            hidden_states.is_cuda
+            and chunk_size >= 16
+            and (chunk_size & (chunk_size - 1)) == 0
+            and hidden_states.shape[-1] <= 64
+            and B.shape[-1] <= 128
+        ):
             if seq_idx is not None and (initial_states is not None or return_final_states):
                 layout = _row_layout(seq_idx)
                 if sum(map(len, layout.lengths_per_row)) > hidden_states.shape[0]:
