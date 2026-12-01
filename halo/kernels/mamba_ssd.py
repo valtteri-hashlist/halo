@@ -827,9 +827,9 @@ def _ssd_bwd_col_dx_db_ddt_kernel(
     ddt_n = tl.zeros((BLOCK_N,), dtype=tl.float32)
     dda_col = tl.zeros((BLOCK_N,), dtype=tl.float32)
 
-    # Store chunk_state + D contributions to dx and db, then accumulate intra-chunk diag into separate buffers or directly.
+    # Store chunk_state + D contributions to dx and db, then accumulate intra-chunk diag.
     d_val = tl.load(d_ptr + h).to(tl.float32) if HAS_D else 0.0
-    dda_last_st = 0.0
+    dda_st_n = tl.zeros((BLOCK_N,), dtype=tl.float32)
     for p_start in range(0, head_dim, BLOCK_P):
         offs_p = p_start + tl.arange(0, BLOCK_P)
         mask_p = offs_p < head_dim
@@ -858,7 +858,7 @@ def _ssd_bwd_col_dx_db_ddt_kernel(
         ddt_n += tl.sum(dxb_st * x_tile, axis=1) * scale_last
         dda_st_p = tl.sum(dx_acc * x_tile, axis=1)
         dda_col -= dda_st_p
-        dda_last_st += tl.sum(dda_st_p, axis=0)
+        dda_st_n += dda_st_p
         if HAS_D:
             do_n = tl.load(
                 dout_ptr + b * stride_do_b + t_n[:, None] * stride_do_l + h * stride_do_h + offs_p[None, :] * stride_do_p,
@@ -1005,7 +1005,7 @@ def _ssd_bwd_col_dx_db_ddt_kernel(
     dda_prev = tl.load(dda_cs_ptr + cs_base + offs_n * stride_cs_q, mask=mask_n, other=0.0)
     tl.store(dda_cs_ptr + cs_base + offs_n * stride_cs_q, dda_prev + dda_col, mask=mask_n)
     tl.store(ddt_ptr + cs_base + offs_n * stride_cs_q, ddt_n, mask=mask_n)
-    tl.store(d_da_st_ptr + b * stride_dp_b + h * stride_dp_h + c * stride_dp_c + pid_n * stride_dp_k, dda_last_st)
+    tl.store(d_da_st_ptr + cs_base + offs_n * stride_cs_q, tl.where(mask_n, dda_st_n, 0.0), mask=mask_n)
 
 
 def _pad_chunk_size(chunk_size: int) -> int:
@@ -1366,7 +1366,7 @@ class _SSDChunkScanFunction(torch.autograd.Function):
         block_k_state = min(64, max(16, triton.next_power_of_2(state_size)))
         m_tiles = triton.cdiv(chunk_size, block_m)
         n_tiles = triton.cdiv(chunk_size, block_n_q)
-        d_da_st = torch.empty((batch, n_heads, n_chunks, n_tiles), device=x_c.device, dtype=torch.float32)
+        d_da_st = torch.zeros_like(da_cumsum)
 
         _ssd_bwd_row_dc_dda_kernel[(batch * n_chunks * n_heads, m_tiles)](
             x_c,
