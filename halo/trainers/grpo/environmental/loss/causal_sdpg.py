@@ -43,6 +43,50 @@ _FEEDBACK_ROLES = frozenset({"tool", "user"})
 _SDPG_TEMPLATE_EXCLUDE = frozenset({"sdpg_hint_template"})
 _DIAGNOSTIC_TOP_K_SPANS = 5
 _DIAGNOSTIC_SPAN_WIDTH = 8
+_BOUNDARY_SENTINEL = "__HALO_SDPG_USER_TURN_BOUNDARY__"
+
+
+def _resolve_user_turn_boundary_ids(tokenizer) -> list[int] | None:
+    """Token IDs closing the user turn and opening the assistant turn (e.g. ``<|end|><|start|>assistant`` or
+    ``<turn|>\\n<|turn>model\\n``), derived from ``tokenizer.apply_chat_template`` so hindsight is spliced inside
+    the user turn rather than after the assistant header."""
+    if not getattr(tokenizer, "chat_template", None) or not hasattr(tokenizer, "apply_chat_template"):
+        return None
+    rendered = tokenizer.apply_chat_template(
+        [{"role": "user", "content": _BOUNDARY_SENTINEL}],
+        add_generation_prompt=True,
+        tokenize=False,
+    )
+    if not isinstance(rendered, str):
+        return None
+    sentinel_end = rendered.rfind(_BOUNDARY_SENTINEL)
+    if sentinel_end < 0:
+        return None
+    prefix_text = rendered[: sentinel_end + len(_BOUNDARY_SENTINEL)]
+    full_ids = tokenizer.encode(rendered, add_special_tokens=False)
+    prefix_ids = tokenizer.encode(prefix_text, add_special_tokens=False)
+    if len(full_ids) <= len(prefix_ids) or full_ids[: len(prefix_ids)] != prefix_ids:
+        suffix_ids = tokenizer.encode(rendered[len(prefix_text) :], add_special_tokens=False)
+        return suffix_ids or None
+    return full_ids[len(prefix_ids) :]
+
+
+def _splice_hint_into_prompt(
+    prompt_ids: torch.Tensor,
+    hint_tensor: torch.Tensor,
+    boundary_ids: list[int] | None,
+) -> torch.Tensor:
+    """Insert ``hint_tensor`` right before the first ``boundary_ids`` match (end of the user turn before assistant
+    turn 0) so teacher prompts preserve exact chat-template headers and avoid token-0 KL boundary spikes."""
+    if boundary_ids and len(boundary_ids) <= int(prompt_ids.numel()):
+        haystack = prompt_ids.tolist()
+        width = len(boundary_ids)
+        first_tok = boundary_ids[0]
+        limit = len(haystack) - width + 1
+        for pos in range(limit):
+            if haystack[pos] == first_tok and haystack[pos : pos + width] == boundary_ids:
+                return torch.cat([prompt_ids[:pos], hint_tensor, prompt_ids[pos:]])
+    return torch.cat([prompt_ids, hint_tensor])
 
 
 def extract_causal_feedback(
@@ -148,6 +192,7 @@ def build_causal_teacher_prompts(
 
     teacher_prompts: list[torch.Tensor] = []
     has_hindsight: list[bool] = []
+    boundary_ids = _resolve_user_turn_boundary_ids(tokenizer)
     offset = 0
     num_episodes = len(rollout_results)
     for ep_idx, turn_count in enumerate(turns_per_traj):
@@ -190,7 +235,7 @@ def build_causal_teacher_prompts(
                 has_hindsight.append(False)
                 continue
             hint_tensor = torch.tensor(hint_ids, dtype=row.prompt_ids.dtype, device=row.prompt_ids.device)
-            teacher_prompt = torch.cat([row.prompt_ids, hint_tensor])
+            teacher_prompt = _splice_hint_into_prompt(row.prompt_ids, hint_tensor, boundary_ids)
             total_len = int(teacher_prompt.numel() + row.completion_ids.numel())
             if total_len > context_limit:
                 batch_errors.record(

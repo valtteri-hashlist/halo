@@ -558,5 +558,44 @@ def test_env_grpo_script_refuses_unsupported_env_sdpg_before_any_load(tmp_path):
         script.main()
 
 
+def test_build_causal_teacher_prompts_splices_hint_before_assistant_header():
+    class _ChatTokenizer(_CharTokenizer):
+        chat_template = "dummy"
+
+        def apply_chat_template(self, messages, add_generation_prompt=False, tokenize=False):
+            text = "".join(f"<U>{m['content']}</U>" for m in messages)
+            if add_generation_prompt:
+                text += "<A>"
+            return text
+
+    tok = _ChatTokenizer()
+    p0 = torch.tensor(tok.encode("<S>sys</S><U>task</U><A>"), dtype=torch.long)
+    p1 = torch.tensor(tok.encode("<S>sys</S><U>task</U><A>try1<T>err</T><A>"), dtype=torch.long)
+    row0 = TurnRow(prompt_ids=p0, completion_ids=torch.tensor([1, 2]), loss_mask=torch.tensor([1, 1]), turn_msg_idx=1)
+    row1 = TurnRow(prompt_ids=p1, completion_ids=torch.tensor([3, 4]), loss_mask=torch.tensor([1, 1]), turn_msg_idx=3)
+    res = _multi_turn_episode(reward=0.0, solved=False, info_feedback="VERDICT: FAIL")
+    errors = BatchBuildFence()
+    prompts, has_hint = build_causal_teacher_prompts(
+        [row0, row1],
+        [2],
+        [res],
+        [{"answer": "gold"}],
+        tokenizer=tok,
+        context_limit=4096,
+        template=ENV_SDPG_HINT_TEMPLATE,
+        feedback_source="both",
+        max_feedback_chars=256,
+        batch_errors=errors,
+    )
+    assert errors._errors == []
+    assert has_hint == [True, True]
+    dec0 = "".join(chr(i) for i in prompts[0].tolist())
+    dec1 = "".join(chr(i) for i in prompts[1].tolist())
+    assert dec0.endswith("</U><A>") and "[Hindsight]" in dec0
+    assert dec0.index("[Hindsight]") < dec0.index("</U><A>")
+    assert dec1.endswith("<T>err</T><A>") and "[Hindsight]" in dec1
+    assert dec1.index("[Hindsight]") < dec1.index("</U><A>")
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-v"]))

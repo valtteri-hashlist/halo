@@ -35,7 +35,9 @@ _FORBIDDEN_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
 _COMMENT_BLOCK_RE = re.compile(r"/\*.*?\*/", re.DOTALL)
 _COMMENT_LINE_RE = re.compile(r"//[^\n]*")
 _VERILATOR_DIAG_RE = re.compile(r"^%(Error|Warning(?:-[A-Z0-9_]+)?):\s*(.*)$")
-_YOSYS_LATCH_RE = re.compile(r"(?:Warning:\s+Latch inferred|Creating latch)\s+for\s+(?:signal\s+)?`?([^'\s]+)'?")
+_YOSYS_LATCH_RE = re.compile(
+    r"(?:Latch inferred|Creating\s+(?:latch|\$?[a-z]*latch[a-z]*\s+cell))\s+for\s+(?:signal\s+)?`?([^'\s]+)'?"
+)
 _YOSYS_LOOP_RE = re.compile(r"Warning:\s+Found logic loop.*")
 _YOSYS_UNDRIVEN_RE = re.compile(r"Warning:\s+Wire\s+([^\s]+)\s+is used but has no driver")
 _YOSYS_MULTIDRIVEN_RE = re.compile(r"Warning:\s+multiple conflicting drivers.*")

@@ -44,9 +44,9 @@ environment_kwargs:
 rewards:
   - source: environment
 
-# --- Dataset ---
+# --- Dataset (114 audited clean-room hard synthetic RTL tasks across 8 disjoint families) ---
 dataset:
-- /mnt/halo/rl_datasets/train.jsonl
+- /mnt/halo/rl_datasets/train_clean.jsonl
 prompt_field: prompt
 answer_field: answer
 context_fields:
@@ -58,8 +58,8 @@ context_fields:
 - difficulty
 
 # --- Ray Workers ---
-rollout_actor_budget: 32
-max_concurrent_rollouts: 32
+rollout_actor_budget: 48
+max_concurrent_rollouts: 48
 
 # --- vLLM Server ---
 rollout_backend: vllm
@@ -74,9 +74,9 @@ episode_timeout: 900.0
 rollout_temperature: 1.0
 rollout_top_p: 1.0
 rollout_stop_tokens: ["<|call|>"]
-rollout_max_tokens: 4096
+rollout_max_tokens: 6144
 rollout_max_answer_tokens: 2048
-rollout_max_episode_tokens: 24576
+rollout_max_episode_tokens: 32768
 rollout_reasoning_end_token: "<|end|><|start|>assistant<|channel|>final<|message|>"
 reasoning_price_cap: 0.25
 reasoning_floor: 0.10
@@ -84,7 +84,7 @@ enable_prefetch: false
 
 # --- Sequence Lengths ---
 max_prompt_length: null
-max_train_row_tokens: 16384
+max_train_row_tokens: 20480
 
 # --- Causal Env-SDPG Objective ---
 use_env_sdpg: true
