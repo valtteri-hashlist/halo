@@ -13,6 +13,7 @@ import concurrent.futures
 import json
 import math
 import os
+import sys
 import time
 import urllib.error
 import urllib.request
@@ -266,8 +267,8 @@ def render_markdown_report(results: dict[str, Any]) -> str:
         o = split_data["overall"]
         lines.append(
             f"| `{split_name}` | {o['tasks']} | {o['episodes']} | "
-            f"{o['pass_at_1']*100:.1f}% | {o['pass_at_3']*100:.1f}% | "
-            f"{o['lint_clean_rate']*100:.1f}% | {o['synth_clean_rate']*100:.1f}% | "
+            f"{o['pass_at_1'] * 100:.1f}% | {o['pass_at_3'] * 100:.1f}% | "
+            f"{o['lint_clean_rate'] * 100:.1f}% | {o['synth_clean_rate'] * 100:.1f}% | "
             f"{o['avg_tokens_per_episode']:.1f} | {o['avg_tool_calls_per_episode']:.2f} |"
         )
 
@@ -281,8 +282,8 @@ def render_markdown_report(results: dict[str, Any]) -> str:
         ]
         for fam, s in split_data["per_family"].items():
             lines.append(
-                f"| `{fam}` | {s['tasks']} | {s['pass_at_1']*100:.1f}% | {s['pass_at_3']*100:.1f}% | "
-                f"{s['lint_clean_rate']*100:.1f}% | {s['synth_clean_rate']*100:.1f}% | "
+                f"| `{fam}` | {s['tasks']} | {s['pass_at_1'] * 100:.1f}% | {s['pass_at_3'] * 100:.1f}% | "
+                f"{s['lint_clean_rate'] * 100:.1f}% | {s['synth_clean_rate'] * 100:.1f}% | "
                 f"{s['avg_tool_calls_per_episode']:.2f} |"
             )
     return "\n".join(lines) + "\n"
@@ -349,7 +350,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--concurrency", type=int, default=8)
     parser.add_argument("--limit", type=int, default=None, help="Optional cap on tasks per split for quick smoke runs")
     parser.add_argument("--extra-body", type=str, default=None, help="Optional JSON dict merged into chat requests")
-    parser.add_argument("--save-trajectories", type=Path, default=None, help="Optional JSONL path for full transcripts")
+    parser.add_argument(
+        "--save-trajectories", type=Path, default=None, help="Optional JSONL path for full transcripts"
+    )
     parser.add_argument("--out-json", type=Path, required=True)
     parser.add_argument("--out-md", type=Path, default=None)
     args = parser.parse_args(argv)
@@ -425,7 +428,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.out_md is not None:
         args.out_md.parent.mkdir(parents=True, exist_ok=True)
         args.out_md.write_text(md, encoding="utf-8")
-    print(md)
+    sys.stdout.write(md)
     return 0
 
 

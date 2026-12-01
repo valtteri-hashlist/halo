@@ -391,11 +391,7 @@ def build_task(
         first = rng.choice(pool)
         chosen = [first]
         if n_bugs == 2:
-            pool2 = [
-                b
-                for b in pool
-                if b != first and not ({first, b} == {"fixed_priority_only", "ptr_no_advance"})
-            ]
+            pool2 = [b for b in pool if b != first and {first, b} != {"fixed_priority_only", "ptr_no_advance"}]
             chosen.append(rng.choice(pool2))
         bug_tags = tuple(sorted(chosen))
         starter_code = _render_rtl(module_name, params, bug_tags=bug_tags)
@@ -411,7 +407,7 @@ def build_task(
             if lock_mode
             else "No lock mode."
         ),
-        f"On `posedge clk`, whenever a grant occurs"
+        "On `posedge clk`, whenever a grant occurs"
         + (" and is not held by `lock`" if lock_mode else "")
         + f", update `ptr <= (gnt_idx == {n_req - 1}) ? 0 : gnt_idx + 1`. When idle (`!gnt_valid`), `ptr` holds its value.",
         (

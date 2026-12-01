@@ -107,7 +107,9 @@ def _render_rtl(module_name: str, params: dict[str, Any], bug_tags: tuple[str, .
     for step in range(data_w):
         bit_idx = step if eff_ref_in else (data_w - 1 - step)
         lines.append(f"        fb = next_crc[{crc_w - 1}] ^ data_in[{bit_idx}];")
-        lines.append(f"        next_crc = {{next_crc[{crc_w - 2}:0], 1'b0}} ^ (fb ? {crc_w}'h{eff_poly:x} : {crc_w}'d0);")
+        lines.append(
+            f"        next_crc = {{next_crc[{crc_w - 2}:0], 1'b0}} ^ (fb ? {crc_w}'h{eff_poly:x} : {crc_w}'d0);"
+        )
     lines += [
         "    end",
         "",
@@ -145,7 +147,11 @@ def _render_tb(module_name: str, params: dict[str, Any], tb_seed: int) -> str:
     ref_out_int = 1 if reflect_out else 0
     chk_int = 1 if check_mode else 0
 
-    extra_decls = f"    reg  [{crc_w - 1}:0] expected_crc = {crc_w}'d0;\n    wire                crc_match;" if check_mode else ""
+    extra_decls = (
+        f"    reg  [{crc_w - 1}:0] expected_crc = {crc_w}'d0;\n    wire                crc_match;"
+        if check_mode
+        else ""
+    )
     extra_conn = "        .expected_crc(expected_crc), .crc_match(crc_match)," if check_mode else ""
     set_exp_port = "            expected_crc = ec_i;" if check_mode else ""
     match_check = "|| (crc_match !== (exp_out == ec_i))" if check_mode else ""

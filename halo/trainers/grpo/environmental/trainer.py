@@ -1,6 +1,8 @@
 """Async environmental GRPO trainer: multi-turn rollouts from Ray actors over vLLM or SGLang, weights synced
 back over NCCL. No CP (``logits_to_keep`` and global log-prob sums)."""
 
+import json
+from pathlib import Path
 from typing import Any
 
 import torch
@@ -17,6 +19,7 @@ from halo.environments.rollout_config import RANDOM_REASONING_EFFORT, resolve_ro
 from halo.model_loading.tokenizer_setup import resolve_tokenizer
 from halo.models.introspection.context_window import is_bounded_length
 from halo.models.introspection.unwrapping import unwrap_framework_wrappers
+from halo.runtime.ranks import is_global_main_process
 from halo.trainers.construction.training_args_overrides import keep_all_dataset_columns
 from halo.trainers.distributed_trainer import DistributedTrainerMixin
 from halo.trainers.full_logits_memory import LogitsWidth
@@ -393,6 +396,14 @@ class DistributedAsyncEnvironmentalGRPOTrainer(
         logs.update(self.cumulative_rollout_metrics())
         if self._prefetch_enabled:
             logs.update(self.prefetch_metrics())
+        if self.async_config.sdpg_log_token_kl_diagnostics and mode == "train":
+            records = self.drain_token_kl_diagnostics()
+            if records and is_global_main_process() and self.args.output_dir:
+                out_path = Path(self.args.output_dir) / "token_kl_diagnostics.jsonl"
+                out_path.parent.mkdir(parents=True, exist_ok=True)
+                with out_path.open("a", encoding="utf-8") as fh:
+                    for rec in records:
+                        fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
         super().log(logs, start_time)
 
     def _loss_logits_width(self) -> LogitsWidth:

@@ -211,6 +211,13 @@ def test_causal_feedback_extracts_strictly_future_turns_and_info_feedback():
     capped = extract_causal_feedback(ep, turn_msg_idx=1, max_feedback_chars=20)
     assert "[truncated " in capped
 
+    # Compact info['sdpg_feedback'] precedes long tool logs so it survives truncation.
+    long_ep = _multi_turn_episode(0.0, solved=False, info_feedback="VERDICT=FAIL | LINT_CAUSE: width mismatch")
+    long_ep.trajectory.messages[2] = Message.tool("x" * 4000, tool_call_id="c1", name="run_sim")
+    prioritized = extract_causal_feedback(long_ep, turn_msg_idx=1, max_feedback_chars=120)
+    assert prioritized.startswith("VERDICT=FAIL | LINT_CAUSE: width mismatch")
+    assert "[truncated " in prioritized
+
     bad_ep = _multi_turn_episode(0.0)
     bad_ep.trajectory.info[SDPG_FEEDBACK_INFO_KEY] = ["not", "a", "string"]
     with pytest.raises(TypeError, match="sdpg_feedback"):

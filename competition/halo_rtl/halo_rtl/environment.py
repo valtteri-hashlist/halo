@@ -30,6 +30,41 @@ from .verifier import (
     verify_rtl,
 )
 
+try:
+    from halo.environments.episodes.episode_keys import (
+        COMPLETED_KEY as _COMPLETED_KEY,
+    )
+    from halo.environments.episodes.episode_keys import (
+        CONTEXT_KEY as _CONTEXT_KEY,
+    )
+    from halo.environments.episodes.episode_keys import (
+        EPISODE_INVALID_KEY as _EPISODE_INVALID_KEY,
+    )
+    from halo.environments.episodes.episode_keys import (
+        EPISODE_INVALID_REASON_KEY as _EPISODE_INVALID_REASON_KEY,
+    )
+    from halo.environments.episodes.episode_keys import (
+        EPISODE_SLICES_KEY as _EPISODE_SLICES_KEY,
+    )
+    from halo.environments.episodes.episode_scoring import EpisodeGrade as _EpisodeGrade
+    from halo.environments.episodes.messages import StepOutcome as _StepOutcome
+    from halo.environments.episodes.messages import Trajectory as _Trajectory
+    from halo.environments.protocols.native_tool_use import NativeToolUseEnvironment as _NativeToolUseEnvironment
+    from halo.environments.registry import register_environment as _register_environment
+    from halo.environments.tools.definitions import (
+        NativeTool as _NativeTool,
+    )
+    from halo.environments.tools.definitions import (
+        NativeToolRegistry as _NativeToolRegistry,
+    )
+    from halo.environments.tools.definitions import (
+        ToolParameter as _ToolParameter,
+    )
+
+    _HAS_HALO = True
+except ImportError:
+    _HAS_HALO = False
+
 DEFAULT_SYSTEM_PROMPT = (
     "You are a senior RTL design and verification engineer. "
     "Implement or repair the requested Verilog-2001 module using the provided EDA tools:\n"
@@ -191,55 +226,7 @@ class RTLEpisodeWorkspace:
             shutil.rmtree(self.work_dir, ignore_errors=True)
 
 
-def _try_import_halo():
-    """Import Halo base classes when running inside a Halo runtime; return None in standalone CPU tooling."""
-    try:
-        from halo.environments.episodes.episode_keys import (
-            COMPLETED_KEY,
-            CONTEXT_KEY,
-            EPISODE_INVALID_KEY,
-            EPISODE_INVALID_REASON_KEY,
-            EPISODE_SLICES_KEY,
-        )
-        from halo.environments.episodes.episode_scoring import EpisodeGrade
-        from halo.environments.episodes.messages import StepOutcome, Trajectory
-        from halo.environments.protocols.native_tool_use import NativeToolUseEnvironment
-        from halo.environments.registry import register_environment
-        from halo.environments.tools.definitions import NativeTool, NativeToolRegistry, ToolParameter
-    except ImportError:
-        return None
-    return {
-        "COMPLETED_KEY": COMPLETED_KEY,
-        "CONTEXT_KEY": CONTEXT_KEY,
-        "EPISODE_INVALID_KEY": EPISODE_INVALID_KEY,
-        "EPISODE_INVALID_REASON_KEY": EPISODE_INVALID_REASON_KEY,
-        "EPISODE_SLICES_KEY": EPISODE_SLICES_KEY,
-        "EpisodeGrade": EpisodeGrade,
-        "StepOutcome": StepOutcome,
-        "Trajectory": Trajectory,
-        "NativeToolUseEnvironment": NativeToolUseEnvironment,
-        "register_environment": register_environment,
-        "NativeTool": NativeTool,
-        "NativeToolRegistry": NativeToolRegistry,
-        "ToolParameter": ToolParameter,
-    }
-
-
-_HALO = _try_import_halo()
-
-if _HALO is not None:
-    _NativeToolUseEnvironment = _HALO["NativeToolUseEnvironment"]
-    _EpisodeGrade = _HALO["EpisodeGrade"]
-    _StepOutcome = _HALO["StepOutcome"]
-    _Trajectory = _HALO["Trajectory"]
-    _NativeTool = _HALO["NativeTool"]
-    _NativeToolRegistry = _HALO["NativeToolRegistry"]
-    _ToolParameter = _HALO["ToolParameter"]
-    _COMPLETED_KEY = _HALO["COMPLETED_KEY"]
-    _CONTEXT_KEY = _HALO["CONTEXT_KEY"]
-    _EPISODE_INVALID_KEY = _HALO["EPISODE_INVALID_KEY"]
-    _EPISODE_INVALID_REASON_KEY = _HALO["EPISODE_INVALID_REASON_KEY"]
-    _EPISODE_SLICES_KEY = _HALO["EPISODE_SLICES_KEY"]
+if _HAS_HALO:
 
     class HaloRTLEnvironment(_NativeToolUseEnvironment):
         """Multi-turn Verilog-2001 hardware design & verification environment for Halo GRPO / Causal Env-SDPG."""
@@ -370,7 +357,9 @@ if _HALO is not None:
         def _tool_submit_rtl(self) -> str:
             return self._active_ws().submit_rtl()
 
-        def _reset_single(self, prompt: str | list[dict[str, str]], context: dict[str, Any] | None = None) -> _Trajectory:
+        def _reset_single(
+            self, prompt: str | list[dict[str, str]], context: dict[str, Any] | None = None
+        ) -> _Trajectory:
             ctx = context or {}
             module_name = ctx.get("module_name")
             testbench_sv = ctx.get("testbench_sv")
@@ -417,9 +406,7 @@ if _HALO is not None:
                 return outcome._replace(done=True)
             return outcome
 
-        def _grade_episode(
-            self, trajectory: _Trajectory, context: dict[str, Any] | None = None
-        ) -> _EpisodeGrade:
+        def _grade_episode(self, trajectory: _Trajectory, context: dict[str, Any] | None = None) -> _EpisodeGrade:
             info = trajectory.info
             ws = info.get("_rtl_workspace")
             if not isinstance(ws, RTLEpisodeWorkspace):
@@ -484,7 +471,7 @@ if _HALO is not None:
             return metrics
 
     def register_halo_rtl_environment(*, override: bool = True) -> None:
-        _HALO["register_environment"]("halo_rtl", lambda c: HaloRTLEnvironment(**c), override=override)
+        _register_environment("halo_rtl", lambda c: HaloRTLEnvironment(**c), override=override)
 
     register_halo_rtl_environment(override=True)
 else:

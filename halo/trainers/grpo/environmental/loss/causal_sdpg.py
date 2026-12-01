@@ -63,14 +63,6 @@ def extract_causal_feedback(
         future_messages = [] if first_assistant is None else messages[first_assistant + 1 :]
 
     parts: list[str] = []
-    for msg in future_messages:
-        if msg.role not in _FEEDBACK_ROLES:
-            continue
-        text = msg.content.strip()
-        if not text:
-            continue
-        parts.append(f"[{msg.name}] {text}" if msg.role == "tool" and msg.name else text)
-
     info_feedback = trajectory.info.get(SDPG_FEEDBACK_INFO_KEY)
     if info_feedback is not None:
         if not isinstance(info_feedback, str):
@@ -79,6 +71,14 @@ def extract_causal_feedback(
             )
         if info_feedback.strip():
             parts.append(info_feedback.strip())
+
+    for msg in future_messages:
+        if msg.role not in _FEEDBACK_ROLES:
+            continue
+        text = msg.content.strip()
+        if not text:
+            continue
+        parts.append(f"[{msg.name}] {text}" if msg.role == "tool" and msg.name else text)
 
     if not parts:
         return None
@@ -437,5 +437,26 @@ class CausalEnvSDPGMixin(OPDTermMixin):
             tokenizer = getattr(self, "_tokenizer", None)
             spans = extract_top_kl_spans(per_token_kl, gate, completion_ids, tokenizer=tokenizer)
             if spans:
-                self._token_kl_diagnostics.append({"step": int(self.state.global_step), "spans": spans})
+                top_row = int(spans[0]["row"])
+                row_kl = per_token_kl[top_row].detach().float().cpu().tolist()
+                row_gate = gate[top_row].detach().float().cpu().tolist()
+                row_ids = completion_ids[top_row].detach().cpu().tolist()
+                row_tokens = (
+                    [tokenizer.decode([tid]) for tid in row_ids]
+                    if tokenizer is not None
+                    else [str(tid) for tid in row_ids]
+                )
+                self._token_kl_diagnostics.append(
+                    {
+                        "step": int(self.state.global_step),
+                        "spans": spans,
+                        "sample_row": {
+                            "row": top_row,
+                            "token_ids": row_ids,
+                            "tokens": row_tokens,
+                            "kl": [round(float(v), 5) for v in row_kl],
+                            "gate": [round(float(v), 3) for v in row_gate],
+                        },
+                    }
+                )
         return {"opd/token_kl_max": max_kl, "opd/token_kl_p95": p95_kl}

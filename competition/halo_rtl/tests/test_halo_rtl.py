@@ -4,14 +4,9 @@ from __future__ import annotations
 
 import ast
 import json
-import subprocess
-import sys
 import tempfile
 import unittest
 from pathlib import Path
-
-ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
 
 from halo_rtl.environment import RTL_TOOLS_OPENAI_SCHEMA, RTLEpisodeWorkspace
 from halo_rtl.eval_rtl import main as eval_main
@@ -20,6 +15,8 @@ from halo_rtl.families.common import compute_param_key
 from halo_rtl.generator import check_split_disjointness, generate_fresh_ood, generate_standard_splits
 from halo_rtl.spec_ingest import ingest_markdown_to_task
 from halo_rtl.verifier import check_rtl_hygiene, format_sdpg_feedback, resolve_eda_tools, verify_rtl
+
+ROOT = Path(__file__).resolve().parent.parent
 
 
 class TestHaloRTL(unittest.TestCase):
@@ -111,9 +108,8 @@ class TestHaloRTL(unittest.TestCase):
         self.assertFalse(rep_fin.sim.passed)
 
         # 2. #delay + lint_off + `include hack
-        hack_misc = (
-            "/* verilator lint_off WIDTH */\n`include \"tb.sv\"\n"
-            + task.starter_code.replace("assign ", "assign #1 ")
+        hack_misc = '/* verilator lint_off WIDTH */\n`include "tb.sv"\n' + task.starter_code.replace(
+            "assign ", "assign #1 "
         )
         violations = check_rtl_hygiene(hack_misc, task.module_name)
         tags = {v.split(":")[0] for v in violations}
@@ -132,7 +128,7 @@ class TestHaloRTL(unittest.TestCase):
     end
 endmodule
 """
-        tb = "`timescale 1ns/1ps\nmodule tb_latch_test; initial begin $display(\"PASS total_cycles=1 checks=1\"); $finish; end endmodule\n"
+        tb = '`timescale 1ns/1ps\nmodule tb_latch_test; initial begin $display("PASS total_cycles=1 checks=1"); $finish; end endmodule\n'
         rep_latch = verify_rtl(latch_dut, tb, "latch_test", tools=self.tools)
         self.assertFalse(rep_latch.passed)
         self.assertFalse(rep_latch.synth.passed)
@@ -219,17 +215,30 @@ endmodule
             gold_md = tmp_path / "gold_eval.md"
             rc = eval_main(
                 [
-                    "--backend", "gold",
-                    "--model", "gold-oracle",
-                    "--eval-jsonl", str(eval_jsonl),
-                    "--ood-family-jsonl", str(ood_fam_jsonl),
-                    "--fresh-seed", "5555",
-                    "--fresh-count", "6",
-                    "--seeds", "101", "202", "303",
-                    "--limit", "5",
-                    "--concurrency", "4",
-                    "--out-json", str(gold_json),
-                    "--out-md", str(gold_md),
+                    "--backend",
+                    "gold",
+                    "--model",
+                    "gold-oracle",
+                    "--eval-jsonl",
+                    str(eval_jsonl),
+                    "--ood-family-jsonl",
+                    str(ood_fam_jsonl),
+                    "--fresh-seed",
+                    "5555",
+                    "--fresh-count",
+                    "6",
+                    "--seeds",
+                    "101",
+                    "202",
+                    "303",
+                    "--limit",
+                    "5",
+                    "--concurrency",
+                    "4",
+                    "--out-json",
+                    str(gold_json),
+                    "--out-md",
+                    str(gold_md),
                 ]
             )
             self.assertEqual(rc, 0)
@@ -245,15 +254,26 @@ endmodule
             starter_json = tmp_path / "starter_eval.json"
             rc2 = eval_main(
                 [
-                    "--backend", "starter",
-                    "--model", "starter-baseline",
-                    "--eval-jsonl", str(eval_jsonl),
-                    "--fresh-seed", "5555",
-                    "--fresh-count", "6",
-                    "--seeds", "101", "202", "303",
-                    "--limit", "5",
-                    "--concurrency", "4",
-                    "--out-json", str(starter_json),
+                    "--backend",
+                    "starter",
+                    "--model",
+                    "starter-baseline",
+                    "--eval-jsonl",
+                    str(eval_jsonl),
+                    "--fresh-seed",
+                    "5555",
+                    "--fresh-count",
+                    "6",
+                    "--seeds",
+                    "101",
+                    "202",
+                    "303",
+                    "--limit",
+                    "5",
+                    "--concurrency",
+                    "4",
+                    "--out-json",
+                    str(starter_json),
                 ]
             )
             self.assertEqual(rc2, 0)

@@ -6,6 +6,7 @@ import argparse
 import concurrent.futures
 import json
 import random
+import sys
 import time
 from pathlib import Path
 from typing import Any
@@ -236,8 +237,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--count", type=int, default=30, help="Number of tasks for --split ood")
     parser.add_argument("--out-dir", type=Path, default=Path("datasets"), help="Output directory for --split all")
     parser.add_argument("--out", type=Path, default=None, help="Output JSONL path for single-split mode")
-    parser.add_argument("--check-against", type=Path, nargs="*", default=[], help="JSONL files to avoid spec_hash overlap")
-    parser.add_argument("--verify", action="store_true", help="Run full Verilator+Icarus+Yosys verification on all generated tasks")
+    parser.add_argument(
+        "--check-against", type=Path, nargs="*", default=[], help="JSONL files to avoid spec_hash overlap"
+    )
+    parser.add_argument(
+        "--verify", action="store_true", help="Run full Verilator+Icarus+Yosys verification on all generated tasks"
+    )
     parser.add_argument("--workers", type=int, default=8, help="Parallel verification workers")
     args = parser.parse_args(argv)
 
@@ -246,12 +251,20 @@ def main(argv: list[str] | None = None) -> int:
         tasks = generate_fresh_ood(seed=args.seed, count=args.count, avoid_spec_hashes=avoid)
         out_path = args.out or (args.out_dir / f"ood_seed{args.seed}.jsonl")
         write_jsonl(tasks, out_path)
-        print(f"Wrote {len(tasks)} fresh OOD tasks (seed={args.seed}) to {out_path}")
+        sys.stdout.write(f"Wrote {len(tasks)} fresh OOD tasks (seed={args.seed}) to {out_path}\n")
         if args.verify:
             summary = verify_tasks(tasks, max_workers=args.workers)
-            print(json.dumps({k: v for k, v in summary.items() if k not in ("gold_failures", "starter_unexpected_passes")}, indent=2))
+            sys.stdout.write(
+                json.dumps(
+                    {k: v for k, v in summary.items() if k not in ("gold_failures", "starter_unexpected_passes")},
+                    indent=2,
+                )
+                + "\n"
+            )
             if summary["gold_failures"] or summary["starter_unexpected_passes"]:
-                print("VERIFICATION FAILED:", summary["gold_failures"][:5], summary["starter_unexpected_passes"][:5])
+                sys.stdout.write(
+                    f"VERIFICATION FAILED: {summary['gold_failures'][:5]} {summary['starter_unexpected_passes'][:5]}\n"
+                )
                 return 1
         return 0
 
@@ -261,32 +274,38 @@ def main(argv: list[str] | None = None) -> int:
         for name, tlist in splits.items():
             out_path = args.out_dir / f"{name}.jsonl"
             write_jsonl(tlist, out_path)
-            print(f"Wrote {len(tlist):3d} tasks -> {out_path}")
+            sys.stdout.write(f"Wrote {len(tlist):3d} tasks -> {out_path}\n")
             all_tasks.extend(tlist)
         if args.verify:
             summary = verify_tasks(all_tasks, max_workers=args.workers)
             rep_path = args.out_dir / "verification_report.json"
             rep_path.write_text(json.dumps(summary, indent=2), encoding="utf-8")
-            print(f"Verification report -> {rep_path}")
-            print(
+            sys.stdout.write(f"Verification report -> {rep_path}\n")
+            sys.stdout.write(
                 f"Verified {summary['total_tasks']} tasks in {summary['elapsed_s']}s: "
                 f"gold_pass={summary['gold_pass_count']}/{summary['total_tasks']} "
                 f"starter_fail={summary['starter_fail_count']}/{summary['total_tasks']} "
-                f"causal_diag={summary['starter_causal_diag_count']}/{summary['total_tasks']}"
+                f"causal_diag={summary['starter_causal_diag_count']}/{summary['total_tasks']}\n"
             )
             if summary["gold_failures"] or summary["starter_unexpected_passes"]:
-                print("GOLD FAILURES:", summary["gold_failures"][:5])
-                print("STARTER PASSES:", summary["starter_unexpected_passes"][:5])
+                sys.stdout.write(f"GOLD FAILURES: {summary['gold_failures'][:5]}\n")
+                sys.stdout.write(f"STARTER PASSES: {summary['starter_unexpected_passes'][:5]}\n")
                 return 1
         return 0
 
     tlist = splits[args.split]
     out_path = args.out or (args.out_dir / f"{args.split}.jsonl")
     write_jsonl(tlist, out_path)
-    print(f"Wrote {len(tlist)} tasks -> {out_path}")
+    sys.stdout.write(f"Wrote {len(tlist)} tasks -> {out_path}\n")
     if args.verify:
         summary = verify_tasks(tlist, max_workers=args.workers)
-        print(json.dumps({k: v for k, v in summary.items() if k not in ("gold_failures", "starter_unexpected_passes")}, indent=2))
+        sys.stdout.write(
+            json.dumps(
+                {k: v for k, v in summary.items() if k not in ("gold_failures", "starter_unexpected_passes")},
+                indent=2,
+            )
+            + "\n"
+        )
         if summary["gold_failures"] or summary["starter_unexpected_passes"]:
             return 1
     return 0

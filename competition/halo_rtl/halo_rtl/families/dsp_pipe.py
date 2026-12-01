@@ -94,8 +94,8 @@ def _render_mac_rtl(module_name: str, params: dict[str, Any], bug_tags: tuple[st
             f"    wire signed [{sum_w - 1}:0] min_val  = $signed({min_wide});",
             "    wire ovf_hi = (sum_wide > max_val);",
             "    wire ovf_lo = (sum_wide < min_val);",
-            f"    wire [{acc_w - 1}:0] next_acc = {'sum_wide[' + str(acc_w - 1) + ':0]' if no_sat else f'(ovf_hi ? {acc_w}\'h{max_pos:x} : (ovf_lo ? {acc_w}\'h{min_neg:x} : sum_wide[{acc_w - 1}:0]))'};",
-            f"    wire next_sat = {'1\'b0' if no_sat else '(ovf_hi || ovf_lo)'};",
+            f"    wire [{acc_w - 1}:0] next_acc = {'sum_wide[' + str(acc_w - 1) + ':0]' if no_sat else f"(ovf_hi ? {acc_w}'h{max_pos:x} : (ovf_lo ? {acc_w}'h{min_neg:x} : sum_wide[{acc_w - 1}:0]))"};",
+            f"    wire next_sat = {"1'b0" if no_sat else '(ovf_hi || ovf_lo)'};",
         ]
     else:
         max_u = (1 << acc_w) - 1
@@ -108,47 +108,52 @@ def _render_mac_rtl(module_name: str, params: dict[str, Any], bug_tags: tuple[st
         sat_logic = [
             f"    wire [{sum_w - 1}:0] sum_wide = base_wide + {prod_ext};",
             f"    wire ovf_hi = (sum_wide > {max_wide});",
-            f"    wire [{acc_w - 1}:0] next_acc = {'sum_wide[' + str(acc_w - 1) + ':0]' if no_sat else f'(ovf_hi ? {acc_w}\'h{max_u:x} : sum_wide[{acc_w - 1}:0])'};",
-            f"    wire next_sat = {'1\'b0' if no_sat else 'ovf_hi'};",
+            f"    wire [{acc_w - 1}:0] next_acc = {'sum_wide[' + str(acc_w - 1) + ':0]' if no_sat else f"(ovf_hi ? {acc_w}'h{max_u:x} : sum_wide[{acc_w - 1}:0])"};",
+            f"    wire next_sat = {"1'b0" if no_sat else 'ovf_hi'};",
         ]
 
     clr_sel = "clear_acc" if wrong_clr else "clr1_r"
-    lines = header + [
-        f"    reg [{prod_w - 1}:0] prod_r;",
-        "    reg                  v1_r;",
-        "    reg                  clr1_r;",
-        f"    reg [{acc_w - 1}:0] acc_r;",
-        "    reg                  sat_r;",
-        "    reg                  v2_r;",
-        "",
-        f"    wire [{sum_w - 1}:0] base_wide = {clr_sel} ? {sum_w}'d0 : {acc_ext};",
-    ] + sat_logic + [
-        "",
-        "    always @(posedge clk) begin",
-        "        if (rst) begin",
-        f"            prod_r    <= {prod_w}'d0;",
-        "            v1_r      <= 1'b0;",
-        "            clr1_r    <= 1'b0;",
-        f"            acc_r     <= {acc_w}'d0;",
-        "            sat_r     <= 1'b0;",
-        "            v2_r      <= 1'b0;",
-        "            valid_out <= 1'b0;",
-        f"            acc_out   <= {acc_w}'d0;",
-        "            sat_flag  <= 1'b0;",
-        "        end else begin",
-        "            // Stage 1: multiply",
-        "            v1_r   <= valid_in;",
-        "            clr1_r <= clear_acc;",
-        "            if (valid_in) begin",
-        f"                prod_r <= {prod_expr};",
-        "            end",
-        "            // Stage 2: saturating accumulate",
-        "            v2_r <= v1_r;",
-        "            if (v1_r) begin",
-        "                acc_r <= next_acc;",
-        "                sat_r <= next_sat;",
-        "            end",
-    ]
+    lines = (
+        header
+        + [
+            f"    reg [{prod_w - 1}:0] prod_r;",
+            "    reg                  v1_r;",
+            "    reg                  clr1_r;",
+            f"    reg [{acc_w - 1}:0] acc_r;",
+            "    reg                  sat_r;",
+            "    reg                  v2_r;",
+            "",
+            f"    wire [{sum_w - 1}:0] base_wide = {clr_sel} ? {sum_w}'d0 : {acc_ext};",
+        ]
+        + sat_logic
+        + [
+            "",
+            "    always @(posedge clk) begin",
+            "        if (rst) begin",
+            f"            prod_r    <= {prod_w}'d0;",
+            "            v1_r      <= 1'b0;",
+            "            clr1_r    <= 1'b0;",
+            f"            acc_r     <= {acc_w}'d0;",
+            "            sat_r     <= 1'b0;",
+            "            v2_r      <= 1'b0;",
+            "            valid_out <= 1'b0;",
+            f"            acc_out   <= {acc_w}'d0;",
+            "            sat_flag  <= 1'b0;",
+            "        end else begin",
+            "            // Stage 1: multiply",
+            "            v1_r   <= valid_in;",
+            "            clr1_r <= clear_acc;",
+            "            if (valid_in) begin",
+            f"                prod_r <= {prod_expr};",
+            "            end",
+            "            // Stage 2: saturating accumulate",
+            "            v2_r <= v1_r;",
+            "            if (v1_r) begin",
+            "                acc_r <= next_acc;",
+            "                sat_r <= next_sat;",
+            "            end",
+        ]
+    )
     if pipe_stages == 2:
         lines += [
             f"            valid_out <= {'v2_r' if valid_skew else 'v1_r'};",
@@ -183,18 +188,22 @@ def _render_mac_rtl(module_name: str, params: dict[str, Any], bug_tags: tuple[st
         ]
         if valid_skew:
             clean_lines.append("    reg                  v2_r;")
-        clean_lines += [
-            "",
-            f"    wire [{sum_w - 1}:0] base_wide = {clr_sel} ? {sum_w}'d0 : {acc_ext};",
-        ] + sat_logic + [
-            "",
-            "    always @(posedge clk) begin",
-            "        if (rst) begin",
-            f"            prod_r    <= {prod_w}'d0;",
-            "            v1_r      <= 1'b0;",
-            "            clr1_r    <= 1'b0;",
-            f"            acc_r     <= {acc_w}'d0;",
-        ]
+        clean_lines += (
+            [
+                "",
+                f"    wire [{sum_w - 1}:0] base_wide = {clr_sel} ? {sum_w}'d0 : {acc_ext};",
+            ]
+            + sat_logic
+            + [
+                "",
+                "    always @(posedge clk) begin",
+                "        if (rst) begin",
+                f"            prod_r    <= {prod_w}'d0;",
+                "            v1_r      <= 1'b0;",
+                "            clr1_r    <= 1'b0;",
+                f"            acc_r     <= {acc_w}'d0;",
+            ]
+        )
         if valid_skew:
             clean_lines.append("            v2_r      <= 1'b0;")
         clean_lines += [
@@ -421,7 +430,7 @@ def _render_fir_rtl(module_name: str, params: dict[str, Any], bug_tags: tuple[st
         f"    wire signed [{sum_w - 1}:0] shifted_sum = rounded_sum >>> {round_shift};",
         f"    wire signed [{sum_w - 1}:0] max_out = $signed({max_wide});",
         f"    wire signed [{sum_w - 1}:0] min_out = $signed({min_wide});",
-        f"    wire [{out_w - 1}:0] sat_out = {'shifted_sum[' + str(out_w - 1) + ':0]' if no_sat else f'(shifted_sum > max_out) ? {out_w}\'h{max_pos:x} : ((shifted_sum < min_out) ? {out_w}\'h{min_neg:x} : shifted_sum[{out_w - 1}:0])'};",
+        f"    wire [{out_w - 1}:0] sat_out = {'shifted_sum[' + str(out_w - 1) + ':0]' if no_sat else f"(shifted_sum > max_out) ? {out_w}'h{max_pos:x} : ((shifted_sum < min_out) ? {out_w}'h{min_neg:x} : shifted_sum[{out_w - 1}:0])"};",
         "",
         "    integer k;",
         "    always @(posedge clk) begin",
@@ -599,12 +608,12 @@ def _render_alu_rtl(module_name: str, params: dict[str, Any], bug_tags: tuple[st
         "        comb_ovf = 1'b0;",
         "        case (op)",
         "            3'd0: begin",
-        f"                comb_ovf = {'1\'b0' if bug_sat else '(add_ovf_hi || add_ovf_lo)'};",
-        f"                comb_res = {'add_wide[' + str(data_w - 1) + ':0]' if bug_sat else f'(add_ovf_hi ? {data_w}\'h{max_pos:x} : (add_ovf_lo ? {data_w}\'h{min_neg:x} : add_wide[{data_w - 1}:0]))'};",
+        f"                comb_ovf = {"1'b0" if bug_sat else '(add_ovf_hi || add_ovf_lo)'};",
+        f"                comb_res = {'add_wide[' + str(data_w - 1) + ':0]' if bug_sat else f"(add_ovf_hi ? {data_w}'h{max_pos:x} : (add_ovf_lo ? {data_w}'h{min_neg:x} : add_wide[{data_w - 1}:0]))"};",
         "            end",
         "            3'd1: begin",
-        f"                comb_ovf = {'1\'b0' if bug_sat else '(sub_ovf_hi || sub_ovf_lo)'};",
-        f"                comb_res = {'sub_wide[' + str(data_w - 1) + ':0]' if bug_sat else f'(sub_ovf_hi ? {data_w}\'h{max_pos:x} : (sub_ovf_lo ? {data_w}\'h{min_neg:x} : sub_wide[{data_w - 1}:0]))'};",
+        f"                comb_ovf = {"1'b0" if bug_sat else '(sub_ovf_hi || sub_ovf_lo)'};",
+        f"                comb_res = {'sub_wide[' + str(data_w - 1) + ':0]' if bug_sat else f"(sub_ovf_hi ? {data_w}'h{max_pos:x} : (sub_ovf_lo ? {data_w}'h{min_neg:x} : sub_wide[{data_w - 1}:0]))"};",
         "            end",
         "            3'd2: comb_res = a << shamt;",
         "            3'd3: comb_res = a >> shamt;",
@@ -773,7 +782,7 @@ module tb_{module_name};
         step_cycle(1'b0, 1'b1, 3'd0, {data_w}'h{max_s:x}, {data_w}'d5);
         step_cycle(1'b0, 1'b1, 3'd0, {data_w}'h{1 << (data_w - 1):x}, {data_w}'h{1 << (data_w - 1):x});
         step_cycle(1'b0, 1'b1, 3'd1, {data_w}'h{1 << (data_w - 1):x}, {data_w}'d7);
-        step_cycle(1'b0, 1'b1, 3'd4, {data_w}'h{(1 << (data_w - 1)) | 0x2a:x}, {data_w}'d3);
+        step_cycle(1'b0, 1'b1, 3'd4, {data_w}'h{(1 << (data_w - 1)) | 0x2A:x}, {data_w}'d3);
         step_cycle(1'b0, 1'b1, 3'd5, {data_w}'h{(1 << (data_w - 1)) | 0x5:x}, {data_w}'d2);
         step_cycle(1'b0, 1'b1, 3'd6, {data_w}'h3, {data_w}'d2);
         for (i = 0; i < 160; i = i + 1) begin
@@ -910,7 +919,11 @@ def build_task(
             f"Exact `{pipe_stages}`-cycle pipeline latency from `(valid_in, clear_acc, a, b)` to `(valid_out, acc_out, sat_flag)`.",
             f"Stage 1 registers the `{2 * in_w}`-bit {'signed' if signed_mode else 'unsigned'} product `a * b` alongside pipelined `valid_in` and `clear_acc`.",
             f"Stage 2 adds the product to `0` if pipelined `clear_acc == 1`, else to the previous accumulator, saturating to {rng_desc} and setting `sat_flag = 1` iff clamping occurred on that beat.",
-            ("Stage 3 registers `(valid_out, acc_out, sat_flag)`." if pipe_stages == 3 else "Stage 2 outputs `(valid_out, acc_out, sat_flag)` directly."),
+            (
+                "Stage 3 registers `(valid_out, acc_out, sat_flag)`."
+                if pipe_stages == 3
+                else "Stage 2 outputs `(valid_out, acc_out, sat_flag)` directly."
+            ),
         ]
     elif kind == "sym_fir":
         in_w = params["in_w"]

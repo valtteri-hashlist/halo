@@ -47,9 +47,7 @@ def _ports(variant: str, in_w: int, out_w: int, *, has_keep: bool = True, has_la
     return ports
 
 
-def _render_skid_rtl(
-    module_name: str, data_w: int, has_keep: bool, has_last: bool, bug_tags: tuple[str, ...]
-) -> str:
+def _render_skid_rtl(module_name: str, data_w: int, has_keep: bool, has_last: bool, bug_tags: tuple[str, ...]) -> str:
     keep_w = data_w // 8
     ports = _ports("skid", data_w, data_w, has_keep=has_keep, has_last=has_last)
     header = [f"module {module_name} ("]
@@ -143,9 +141,7 @@ def _render_skid_rtl(
     return "\n".join(lines)
 
 
-def _render_upsizer_rtl(
-    module_name: str, in_w: int, ratio: int, big_endian: bool, bug_tags: tuple[str, ...]
-) -> str:
+def _render_upsizer_rtl(module_name: str, in_w: int, ratio: int, big_endian: bool, bug_tags: tuple[str, ...]) -> str:
     out_w = in_w * ratio
     in_b = in_w // 8
     out_b = in_b * ratio
@@ -211,7 +207,7 @@ def _render_upsizer_rtl(
         "                    m_valid  <= 1'b1;",
         "                    m_data   <= next_data;",
         "                    m_keep   <= next_keep;",
-        f"                    m_last   <= {'1\'b0' if drop_last else 's_last'};",
+        f"                    m_last   <= {"1'b0" if drop_last else 's_last'};",
         f"                    lane     <= {lane_w}'d0;",
         f"                    acc_data <= {out_w}'d0;",
     ]
@@ -257,7 +253,9 @@ def _render_downsizer_rtl(
         if stall_bug
         else f"!buf_valid || (m_ready && (lane == {lane_w}'d{ratio - 1}))"
     )
-    m_last_expr = "buf_valid && buf_last" if early_last else f"buf_valid && buf_last && (lane == {lane_w}'d{ratio - 1})"
+    m_last_expr = (
+        "buf_valid && buf_last" if early_last else f"buf_valid && buf_last && (lane == {lane_w}'d{ratio - 1})"
+    )
 
     lines = header + [
         "    reg                 buf_valid;",
@@ -658,7 +656,10 @@ def build_task(
         s_w, m_w = in_w, in_w
         module_name = f"skid_buf_{in_w}b{'_k' if has_keep else ''}{'_l' if has_last else ''}"
         bug_pool = SKID_BUGS
-        render_fn = lambda bugs: _render_skid_rtl(module_name, in_w, has_keep, has_last, bugs)
+
+        def render_fn(bugs: tuple[str, ...]) -> str:
+            return _render_skid_rtl(module_name, in_w, has_keep, has_last, bugs)
+
         title = f"Zero-Bubble Valid/Ready Skid Buffer ({in_w}-bit)"
         sideband = []
         if has_keep:
@@ -678,7 +679,10 @@ def build_task(
         endian_tag = "be" if big_endian else "le"
         module_name = f"stream_upsizer_{s_w}to{m_w}_{endian_tag}"
         bug_pool = UPSIZER_BUGS
-        render_fn = lambda bugs: _render_upsizer_rtl(module_name, in_w, ratio, big_endian, bugs)
+
+        def render_fn(bugs: tuple[str, ...]) -> str:
+            return _render_upsizer_rtl(module_name, in_w, ratio, big_endian, bugs)
+
         title = f"Valid/Ready Stream Upsizer ({s_w}-bit to {m_w}-bit, 1:{ratio}, {'big' if big_endian else 'little'}-endian)"
         order_desc = (
             f"big-endian (lane 0 in MSBs `[{m_w - 1}:{m_w - s_w}]`, ..., lane {ratio - 1} in LSBs `[{s_w - 1}:0]`)"
@@ -697,7 +701,10 @@ def build_task(
         endian_tag = "be" if big_endian else "le"
         module_name = f"stream_downsizer_{s_w}to{m_w}_{endian_tag}"
         bug_pool = DOWNSIZER_BUGS
-        render_fn = lambda bugs: _render_downsizer_rtl(module_name, in_w, ratio, big_endian, bugs)
+
+        def render_fn(bugs: tuple[str, ...]) -> str:
+            return _render_downsizer_rtl(module_name, in_w, ratio, big_endian, bugs)
+
         title = f"Valid/Ready Stream Downsizer ({s_w}-bit to {m_w}-bit, {ratio}:1, {'big' if big_endian else 'little'}-endian)"
         order_desc = (
             f"big-endian (`lane 0` = MSBs `[{s_w - 1}:{s_w - m_w}]`, ..., `lane {ratio - 1}` = LSBs `[{m_w - 1}:0]`)"

@@ -376,11 +376,7 @@ def run_yosys_synth(
         tmp_path = Path(tmp)
         dut_path = tmp_path / f"{module_name}.v"
         dut_path.write_text(rtl_code, encoding="utf-8")
-        script = (
-            f"read_verilog {dut_path}; "
-            f"hierarchy -check -top {module_name}; "
-            f"proc; opt; check -assert; stat"
-        )
+        script = f"read_verilog {dut_path}; hierarchy -check -top {module_name}; proc; opt; check -assert; stat"
         try:
             proc = subprocess.run(
                 [tools.yosys, "-p", script],

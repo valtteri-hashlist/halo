@@ -13,6 +13,7 @@ import json
 import os
 import random
 import re
+import sys
 import urllib.request
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -27,7 +28,17 @@ FIRECRAWL_SCRAPE_URL = "https://api.firecrawl.dev/v1/scrape"
 _FAMILY_SIGNALS: dict[str, tuple[str, ...]] = {
     "protocol_fsm": ("spi", "cpol", "cpha", "mosi", "miso", "uart", "baud", "parity", "start bit", "stop bit"),
     "crc_engine": ("crc", "polynomial", "0x04c11db7", "0x1021", "0x8005", "lfsr", "reflect", "xorout"),
-    "skid_pipe": ("axi-stream", "axi4-stream", "tvalid", "tready", "tkeep", "tlast", "skid buffer", "upsizer", "downsizer"),
+    "skid_pipe": (
+        "axi-stream",
+        "axi4-stream",
+        "tvalid",
+        "tready",
+        "tkeep",
+        "tlast",
+        "skid buffer",
+        "upsizer",
+        "downsizer",
+    ),
     "sync_fifo": ("fifo", "first-word fall-through", "fwft", "almost_full", "almost_empty", "overflow", "underflow"),
     "rr_arbiter": ("round-robin", "arbiter", "one-hot", "grant", "priority pointer", "starvation"),
     "dsp_pipe": ("multiply-accumulate", "mac", "fir filter", "symmetric fir", "saturating", "barrel shifter"),
@@ -115,24 +126,59 @@ def extract_params_from_markdown(family: str, markdown: str, rng: random.Random)
     if family == "crc_engine":
         if "0x04c11db7" in lower or "crc-32" in lower or "crc32" in lower:
             return {
-                "crc_w": 32, "data_w": 8, "poly_name": "CRC32_IEEE", "poly": 0x04C11DB7,
-                "init_val": 0xFFFFFFFF, "xor_out": 0xFFFFFFFF, "reflect_in": True, "reflect_out": True, "check_mode": True,
+                "crc_w": 32,
+                "data_w": 8,
+                "poly_name": "CRC32_IEEE",
+                "poly": 0x04C11DB7,
+                "init_val": 0xFFFFFFFF,
+                "xor_out": 0xFFFFFFFF,
+                "reflect_in": True,
+                "reflect_out": True,
+                "check_mode": True,
             }
         if "0x1021" in lower or "ccitt" in lower:
             return {
-                "crc_w": 16, "data_w": 8, "poly_name": "CRC16_CCITT", "poly": 0x1021,
-                "init_val": 0xFFFF, "xor_out": 0, "reflect_in": False, "reflect_out": False, "check_mode": True,
+                "crc_w": 16,
+                "data_w": 8,
+                "poly_name": "CRC16_CCITT",
+                "poly": 0x1021,
+                "init_val": 0xFFFF,
+                "xor_out": 0,
+                "reflect_in": False,
+                "reflect_out": False,
+                "check_mode": True,
             }
         return {
-            "crc_w": 8, "data_w": 8, "poly_name": "CRC8_SMBUS", "poly": 0x07,
-            "init_val": 0, "xor_out": 0, "reflect_in": False, "reflect_out": False, "check_mode": True,
+            "crc_w": 8,
+            "data_w": 8,
+            "poly_name": "CRC8_SMBUS",
+            "poly": 0x07,
+            "init_val": 0,
+            "xor_out": 0,
+            "reflect_in": False,
+            "reflect_out": False,
+            "check_mode": True,
         }
 
     if family == "skid_pipe":
         if "upsiz" in lower:
-            return {"variant": "upsizer", "in_w": 16, "ratio": 2, "has_keep": True, "has_last": True, "big_endian": False}
+            return {
+                "variant": "upsizer",
+                "in_w": 16,
+                "ratio": 2,
+                "has_keep": True,
+                "has_last": True,
+                "big_endian": False,
+            }
         if "downsiz" in lower:
-            return {"variant": "downsizer", "in_w": 16, "ratio": 2, "has_keep": True, "has_last": True, "big_endian": False}
+            return {
+                "variant": "downsizer",
+                "in_w": 16,
+                "ratio": 2,
+                "has_keep": True,
+                "has_last": True,
+                "big_endian": False,
+            }
         return {"variant": "skid", "in_w": 32, "ratio": 1, "has_keep": True, "has_last": True, "big_endian": False}
 
     if family == "sync_fifo":
@@ -208,7 +254,9 @@ def ingest_markdown_to_task(
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Firecrawl-grounded open RTL spec ingestion")
     parser.add_argument("--url", required=True, help="Open hardware spec URL")
-    parser.add_argument("--local-markdown", type=Path, default=None, help="Optional cached local markdown file (offline mode)")
+    parser.add_argument(
+        "--local-markdown", type=Path, default=None, help="Optional cached local markdown file (offline mode)"
+    )
     parser.add_argument("--title", default=None, help="Optional spec title override")
     parser.add_argument("--mode", choices=["design_from_spec", "debug_repair"], default="design_from_spec")
     parser.add_argument("--seed", type=int, default=2026)
@@ -235,7 +283,7 @@ def main(argv: list[str] | None = None) -> int:
     record["firecrawl_provenance"] = asdict(spec)
     with args.out.open("a", encoding="utf-8") as fh:
         fh.write(json.dumps(record, ensure_ascii=False) + "\n")
-    print(f"Ingested grounded task {task.task_id} (family={task.family}) -> {args.out}")
+    sys.stdout.write(f"Ingested grounded task {task.task_id} (family={task.family}) -> {args.out}\n")
     return 0
 
 

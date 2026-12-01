@@ -379,11 +379,7 @@ def build_task(
         first = rng.choice(pool)
         chosen = [first]
         if n_bugs == 2:
-            pool2 = [
-                b
-                for b in pool
-                if b != first and not ({first, b} == {"wrong_af_cmp", "inferred_latch_flag"})
-            ]
+            pool2 = [b for b in pool if b != first and {first, b} != {"wrong_af_cmp", "inferred_latch_flag"}]
             chosen.append(rng.choice(pool2))
         bug_tags = tuple(sorted(chosen))
         starter_code = _render_rtl(module_name, params, bug_tags=bug_tags)
@@ -397,7 +393,7 @@ def build_task(
         else f"Registered read: on `posedge clk` when `rd_en && !empty`, `rd_data` captures the head entry and advances the read pointer. On reset `rd_data` clears to `{data_w}'d0`."
     )
     spec_bullets = [
-        f"Synchronous active-high reset `rst` on `posedge clk` clears pointers, `count`, `overflow`, `underflow`"
+        "Synchronous active-high reset `rst` on `posedge clk` clears pointers, `count`, `overflow`, `underflow`"
         + ("." if fwft else ", and `rd_data`."),
         f"FIFO capacity is `DEPTH = {depth}` entries of `DATA_W = {data_w}` bits (`count` is {cnt_w}-bit unsigned, range `0..{depth}`).",
         "`full = (count == DEPTH)`, `empty = (count == 0)`.",

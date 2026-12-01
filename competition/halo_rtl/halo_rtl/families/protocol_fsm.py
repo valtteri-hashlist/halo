@@ -75,22 +75,16 @@ def _render_spi_rtl(module_name: str, params: dict[str, Any], bug_tags: tuple[st
 
     if eff_cpha == 1:
         rx_reg_w = data_w - 1
-        rx_shift_expr = f"{{miso, rx_shift}}" if eff_lsb else f"{{rx_shift, miso}}"
+        rx_shift_expr = "{miso, rx_shift}" if eff_lsb else "{rx_shift, miso}"
         rx_next_store = f"sampled_rx[{data_w - 1}:1]" if eff_lsb else f"sampled_rx[{data_w - 2}:0]"
     else:
         rx_reg_w = data_w
-        rx_shift_expr = (
-            f"{{miso, rx_shift[{data_w - 1}:1]}}" if eff_lsb else f"{{rx_shift[{data_w - 2}:0], miso}}"
-        )
+        rx_shift_expr = f"{{miso, rx_shift[{data_w - 1}:1]}}" if eff_lsb else f"{{rx_shift[{data_w - 2}:0], miso}}"
         rx_next_store = "sampled_rx"
     tx_first_bit = "tx_data[0]" if eff_lsb else f"tx_data[{data_w - 1}]"
-    tx_shift_first = (
-        f"{{1'b0, tx_data[{data_w - 1}:1]}}" if eff_lsb else f"{{tx_data[{data_w - 2}:0], 1'b0}}"
-    )
+    tx_shift_first = f"{{1'b0, tx_data[{data_w - 1}:1]}}" if eff_lsb else f"{{tx_data[{data_w - 2}:0], 1'b0}}"
     tx_cur_bit = "tx_shift[0]" if eff_lsb else f"tx_shift[{data_w - 1}]"
-    tx_next_shift = (
-        f"{{1'b0, tx_shift[{data_w - 1}:1]}}" if eff_lsb else f"{{tx_shift[{data_w - 2}:0], 1'b0}}"
-    )
+    tx_next_shift = f"{{1'b0, tx_shift[{data_w - 1}:1]}}" if eff_lsb else f"{{tx_shift[{data_w - 2}:0], 1'b0}}"
 
     lines = header + [
         "    reg                 active;",
