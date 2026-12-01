@@ -38,9 +38,9 @@ environment_kwargs:
 rewards:
   - source: environment
 
-# --- Dataset (114 audited clean-room hard synthetic RTL tasks across 8 disjoint families) ---
+# --- Dataset (204 audited clean-room hard synthetic RTL tasks across 8 disjoint families) ---
 dataset:
-- /mnt/halo/rl_datasets/train_clean.jsonl
+- /mnt/halo/rl_datasets/train_clean_v2_204.jsonl
 prompt_field: prompt
 answer_field: answer
 context_fields:
@@ -67,8 +67,8 @@ episode_timeout: 900.0
 # --- Rollout Generation ---
 rollout_temperature: 1.0
 rollout_top_p: 1.0
-rollout_max_tokens: 8192
-rollout_max_answer_tokens: 2048
+rollout_max_tokens: 9216
+rollout_max_answer_tokens: 3072
 rollout_max_episode_tokens: 32768
 rollout_reasoning_end_token: "<channel|>"
 reasoning_price_cap: 0.25
