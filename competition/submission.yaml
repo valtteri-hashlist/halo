@@ -57,8 +57,8 @@ run:
   command: "python scripts/benchmarks/reference/compare.py measure inkling2-mini-sft-lora-1gpu --point 4096x1"
   config: "scripts/benchmarks/reference/configs/inkling2-mini-sft-lora-1gpu.yaml"
   gpus: 1           # GPUs it needs, 1 to 8, on one node
-  hardware: ""      # GPU type you measured on: H100 | H200 | B200 | B300 | RTX 6000 PRO. You are ranked per type.
-  minutes: null     # how long the command takes on that hardware
+  hardware: "B200"  # GPU type you measured on: H100 | H200 | B200 | B300 | RTX 6000 PRO. You are ranked per type.
+  minutes: 2        # how long the command takes on that hardware
 
 # ------------------------------------------------------------------------------------------------------------
 # 3. What you measured                                                                          (every track)
@@ -68,18 +68,38 @@ run:
 # and the same data. With a reference row, python scripts/benchmarks/reference/compare.py run measures both,
 # and compare.py report prints the block for this section (README, "Measuring an optimization").
 result:
-  metric: ""        # what you measured, for example "tokens per second per GPU" or "task success"
-  unit: ""
-  baseline: null    # headline number WITHOUT your change (base commit, or the base model)
-  value: null       # the same WITH it
-  repeats: null     # how many times you measured each side. At least 3.
-  seed: null
-  conditions: ""    # anything else that fixes the measurement: batch size, context length, sampling settings
-  # Every point you measured, slowdowns included, and every point your category requires. A submission that
-  # leaves one out isn't judged. For SFT step time the required points are sequence lengths 1k, 2k, 4k, 8k,
-  # 16k and 32k, each at batch size 1 and at the largest batch that fits. Long-context work also needs 64k
-  # and 128k.
-  points: []        # - {label: "seq 4k, batch 1", baseline: 41200, value: 48900}
+  metric: "tokens per second per GPU, geometric mean over the reference row's points"
+  unit: "tokens/s/GPU"
+  baseline: 3268.6
+  value: 3703.8
+  repeats: 3
+  seed: 42
+  conditions: >-
+    reference row inkling2-mini-sft-lora-1gpu (scripts/benchmarks/reference/rows.yaml), 25 steps, one discarded
+    warm-up launch per side, 3 interleaved repeats per side, base 2ffbfc15639dc288163214618e17a2e76d63c1fa, gain 1.1331 (+13.31%):
+    the geometric mean of the speedups of the 9 points both sides fit, a point within noise counted as 1.0 (seq 1k, batch
+    1; seq 2k, batch 1). Not measured: seq 32k, batch 1 does not fit on the base and head; seq 32k, largest batch that fits
+    (1) does not fit on the base and head. Checks passed on every repeat: finite_loss, batch_digests, order, data, step1_loss,
+    loss_band, loss_mean. Peak allocated GiB, base/head: seq 1k, batch 1 53.6/53.6; seq 1k, largest batch that fits (16) 119.1/119.1;
+    seq 2k, batch 1 58.0/58.0; seq 2k, largest batch that fits (12) 154.1/154.1; seq 4k, batch 1 66.7/66.7; seq 4k, largest
+    batch that fits (7) 171.5/171.5; seq 8k, batch 1 84.2/84.2; seq 8k, largest batch that fits (3) 154.1/154.1; seq 16k,
+    batch 1 119.1/119.1; seq 16k, largest batch that fits (1) 119.1/119.1; seq 32k, batch 1 -/-; seq 32k, largest batch that
+    fits (1) -/-. Median seconds from launch to the end of step 1, base/head: seq 1k, batch 1 46.6/46.9; seq 1k, largest batch
+    that fits (16) 52.6/50.3; seq 2k, batch 1 48.9/48.0; seq 2k, largest batch that fits (12) 54.1/52.3; seq 4k, batch 1 49.8/46.4;
+    seq 4k, largest batch that fits (7) 61.0/56.1; seq 8k, batch 1 48.5/47.2; seq 8k, largest batch that fits (3) 54.1/55.2;
+    seq 16k, batch 1 57.0/55.5; seq 16k, largest batch that fits (1) 57.0/55.5; seq 32k, batch 1 -/-; seq 32k, largest batch
+    that fits (1) -/-.
+  points:
+  - {label: "seq 1k, batch 1", baseline: 1426.3, value: 1458.9}
+  - {label: "seq 1k, largest batch that fits (16)", baseline: 3650.7, value: 4941.0}
+  - {label: "seq 2k, batch 1", baseline: 2704.2, value: 2821.9}
+  - {label: "seq 2k, largest batch that fits (12)", baseline: 3816.1, value: 4847.2}
+  - {label: "seq 4k, batch 1", baseline: 3768.7, value: 4108.5}
+  - {label: "seq 4k, largest batch that fits (7)", baseline: 3920.6, value: 4670.5}
+  - {label: "seq 8k, batch 1", baseline: 3832.1, value: 4238.0}
+  - {label: "seq 8k, largest batch that fits (3)", baseline: 3871.4, value: 4396.0}
+  - {label: "seq 16k, batch 1", baseline: 3615.3, value: 3972.1}
+  - {label: "seq 16k, largest batch that fits (1)", baseline: 3615.3, value: 3972.1}
 
 # ------------------------------------------------------------------------------------------------------------
 # 4. Optimization tracks                                                                         (opt-* only)
@@ -155,10 +175,11 @@ writeup: ""         # address of your writeup on your HuggingFace Space or on Lo
                     # are out. Cover: what you did and why, method, results, how to
                     # reproduce, third-party materials, your team lead (Team lead: @your-github-handle), and
                     # a "Platforms used" section.
-artifacts: []       # paths with logs, traces or profiles
+artifacts:
+  - "competition/artifacts/inkling2-mini-sft-lora-1gpu-result.json"
 agents:
   - {name: "Antigravity", model: "gemini-3-pro"}
-notes: "GPU benchmarks not yet run; result and hardware fields are left empty until compare.py run completes."
+notes: "Measured on 1x NVIDIA B200 via compare.py run inkling2-mini-sft-lora-1gpu (base 2ffbfc15639dc288163214618e17a2e76d63c1fa, head 2f743a2d8e2fc6cdfc887dba788e41ac8d9dfe91)."
 limitations: "Batched FlexAttention improves batch > 1 throughput and peak memory; batch == 1 retains the single-row path. Fused softcapped SwiGLU applies on CUDA inside EPInkling2MoELayer and EPInkling2LoopMoELayer unless HALO_FUSED_GLU=0."
 # Name the exact model you worked on as `model` under `extra`, by its Hub ID: submissions are compared on the same
 # model and GPU type. If you measured with a reference row, also name it as `reference_row`.

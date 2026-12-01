@@ -20,7 +20,20 @@ update this file in the same commit as the manifest, and state no number here th
 
 ## Result
 
-GPU reference benchmarks (`compare.py run inkling2-mini-sft-lora-1gpu`) have not been run yet; `result` fields in `competition/submission.yaml` remain empty until measured.
+Measured via `scripts/benchmarks/reference/compare.py run inkling2-mini-sft-lora-1gpu --base 2ffbfc15639dc288163214618e17a2e76d63c1fa` on 1x NVIDIA B200 (3 interleaved repeats per side, 25 steps per launch, seed 42):
+
+- Geometric mean across 9 fitted points: `3,268.6 -> 3,703.8` tokens/s/GPU (`1.1331x`, `+13.31%`; 7 points outside noise, `seq 1k, batch 1` and `seq 2k, batch 1` within noise, zero regressions, `32k` out of memory on both base and head).
+- Per-point medians (base -> head tokens/s/GPU):
+  - `1k x 1`: `1,426.3 -> 1,458.9` (`1.000x` noise-gated, `+2.29%` raw)
+  - `1k x 16`: `3,650.7 -> 4,941.0` (`1.353x`, `+35.34%`)
+  - `2k x 1`: `2,704.2 -> 2,821.9` (`1.000x` noise-gated, `+4.35%` raw)
+  - `2k x 12`: `3,816.1 -> 4,847.2` (`1.270x`, `+27.02%`)
+  - `4k x 1`: `3,768.7 -> 4,108.5` (`1.090x`, `+9.02%`)
+  - `4k x 7`: `3,920.6 -> 4,670.5` (`1.191x`, `+19.13%`)
+  - `8k x 1`: `3,832.1 -> 4,238.0` (`1.106x`, `+10.59%`)
+  - `8k x 3`: `3,871.4 -> 4,396.0` (`1.135x`, `+13.55%`)
+  - `16k x 1`: `3,615.3 -> 3,972.1` (`1.099x`, `+9.87%`)
+- All checks passed on every repeat: `finite_loss`, `batch_digests`, `order`, `data`, `step1_loss`, `loss_band`, and `loss_mean`.
 
 ## How to reproduce
 
@@ -28,17 +41,17 @@ GPU reference benchmarks (`compare.py run inkling2-mini-sft-lora-1gpu`) have not
 python scripts/benchmarks/reference/compare.py measure inkling2-mini-sft-lora-1gpu --point 4096x1
 ```
 
-Requires 1 GPU on the public Halo image (hardware and wall-clock minutes pending measurement).
+Requires 1x NVIDIA B200 GPU (~2 minutes per launch on the public Halo image).
 
 ## What it builds on
 
-Nothing beyond Halo's existing `inkling2_relative_flex` and `fused_glu` kernels.
+Nothing beyond Halo (`2ffbfc15639dc288163214618e17a2e76d63c1fa`).
 
 ## Limits
 
 - Batched FlexAttention only accelerates `batch > 1`; `batch == 1` keeps the single-row path.
-- Fused softcapped SwiGLU runs on CUDA in `EPInkling2MoELayer` / `EPInkling2LoopMoELayer` (and falls back to eager under `HALO_FUSED_GLU=0` or on CPU).
-- GPU benchmarks and full CUDA parity tests are pending execution on a GPU host.
+- Fused softcapped SwiGLU runs on CUDA in `EPInkling2MoELayer` and `EPInkling2LoopMoELayer` (and falls back to eager under `HALO_FUSED_GLU=0` or on CPU).
+- Sequence length 32,768 does not fit in 180 GiB on 1x B200 for either base or head.
 
 ## Acknowledgment
 
