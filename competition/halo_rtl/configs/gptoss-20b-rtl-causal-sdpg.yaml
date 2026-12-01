@@ -79,13 +79,15 @@ max_prompt_length: null
 max_train_row_tokens: 20480
 
 # --- Causal Env-SDPG Objective ---
+# Pure Verilator/Icarus/Yosys causal feedback (no omniscient gold answer leak) gated to failed &
+# 0/G dead-start trajectories (zero_or_failed) at beta=0.15 to prevent tool-skipping collapse.
 use_env_sdpg: true
-sdpg_beta_base: 0.5
+sdpg_beta_base: 0.15
 sdpg_beta_warmup_steps: 5
 sdpg_loss: reverse_kl
 sdpg_temperature: 1.0
-sdpg_feedback_source: both
-sdpg_gate_mode: all_valid
+sdpg_feedback_source: env_feedback
+sdpg_gate_mode: zero_or_failed
 sdpg_rescue_degenerate_groups: true
 sdpg_max_feedback_chars: 2048
 sdpg_log_token_kl_diagnostics: true
