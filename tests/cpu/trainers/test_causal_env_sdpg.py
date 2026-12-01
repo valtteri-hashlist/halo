@@ -571,8 +571,22 @@ def test_build_causal_teacher_prompts_splices_hint_before_assistant_header():
     tok = _ChatTokenizer()
     p0 = torch.tensor(tok.encode("<S>sys</S><U>task</U><A>"), dtype=torch.long)
     p1 = torch.tensor(tok.encode("<S>sys</S><U>task</U><A>try1<T>err</T><A>"), dtype=torch.long)
-    row0 = TurnRow(prompt_ids=p0, completion_ids=torch.tensor([1, 2]), loss_mask=torch.tensor([1, 1]), turn_msg_idx=1)
-    row1 = TurnRow(prompt_ids=p1, completion_ids=torch.tensor([3, 4]), loss_mask=torch.tensor([1, 1]), turn_msg_idx=3)
+    row0 = TurnRow(
+        prompt_ids=p0,
+        completion_ids=torch.tensor([1, 2]),
+        loss_mask=torch.tensor([1, 1]),
+        sampling_logps=None,
+        turn_routing=None,
+        turn_msg_idx=1,
+    )
+    row1 = TurnRow(
+        prompt_ids=p1,
+        completion_ids=torch.tensor([3, 4]),
+        loss_mask=torch.tensor([1, 1]),
+        sampling_logps=None,
+        turn_routing=None,
+        turn_msg_idx=3,
+    )
     res = _multi_turn_episode(reward=0.0, solved=False, info_feedback="VERDICT: FAIL")
     errors = BatchBuildFence()
     prompts, has_hint = build_causal_teacher_prompts(
