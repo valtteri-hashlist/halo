@@ -1152,8 +1152,8 @@ class _SSDChunkScanFunction(torch.autograd.Function):
         bias_f = dt_bias.float().contiguous() if dt_bias is not None else None
         seq_i = seq_idx.to(torch.int32).contiguous() if seq_idx is not None else None
 
-        dt_act = torch.empty((batch, n_heads, n_chunks, chunk_size), device=hidden_states.device, dtype=torch.float32)
-        da_cumsum = torch.empty_like(dt_act)
+        dt_act = torch.zeros((batch, n_heads, n_chunks, chunk_size), device=hidden_states.device, dtype=torch.float32)
+        da_cumsum = torch.zeros_like(dt_act)
 
         _ssd_chunk_cumsum_fwd_kernel[(batch * n_chunks, n_heads)](
             dt_c,
@@ -1473,8 +1473,8 @@ class _SSDChunkScanFunction(torch.autograd.Function):
         )
 
         dx = torch.empty((batch, seq_len, n_heads, head_dim), device=x_c.device, dtype=torch.float32)
-        ddt_cs = torch.empty_like(dt_act)
-        dda_cs = torch.empty_like(da_cumsum)
+        ddt_cs = torch.zeros_like(dt_act)
+        dda_cs = torch.zeros_like(da_cumsum)
         dc_heads = torch.empty((batch, seq_len, n_heads, state_size), device=x_c.device, dtype=torch.float32)
         db_heads = torch.empty((batch, seq_len, n_heads, state_size), device=x_c.device, dtype=torch.float32)
 
