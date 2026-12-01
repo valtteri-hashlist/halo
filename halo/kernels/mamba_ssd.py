@@ -44,7 +44,8 @@ def _ssd_chunk_cumsum_fwd_kernel(
     if HAS_BIAS:
         dt_val = dt_val + tl.load(dt_bias_ptr + h).to(tl.float32)
     if DT_SOFTPLUS:
-        dt_val = tl.where(dt_val > 20.0, dt_val, tl.math.log1p(tl.exp(dt_val)))
+        safe_dt = tl.where(dt_val > 20.0, 0.0, dt_val)
+        dt_val = tl.where(dt_val > 20.0, dt_val, tl.log(1.0 + tl.exp(safe_dt)))
     dt_val = tl.minimum(tl.maximum(dt_val, DT_MIN), DT_MAX)
     dt_val = tl.where(mask, dt_val, 0.0)
 
