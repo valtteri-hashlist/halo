@@ -180,7 +180,7 @@ artifacts:
 agents:
   - {name: "Antigravity", model: "gemini-3-pro"}
 notes: "Measured on 1x NVIDIA B200 via compare.py run inkling2-mini-sft-lora-1gpu (base 2ffbfc15639dc288163214618e17a2e76d63c1fa, head 2f743a2d8e2fc6cdfc887dba788e41ac8d9dfe91)."
-limitations: "Batched FlexAttention improves batch > 1 throughput and peak memory; batch == 1 retains the single-row path. Fused softcapped SwiGLU applies on CUDA inside EPInkling2MoELayer and EPInkling2LoopMoELayer unless HALO_FUSED_GLU=0."
+limitations: "Batched FlexAttention improves batch > 1 throughput and peak memory, while batch == 1 retains the single-row path. Fused softcapped SwiGLU applies on CUDA inside EPInkling2MoELayer and EPInkling2LoopMoELayer unless HALO_FUSED_GLU=0."
 # Name the exact model you worked on as `model` under `extra`, by its Hub ID: submissions are compared on the same
 # model and GPU type. If you measured with a reference row, also name it as `reference_row`.
 # Every value under `extra` is a quoted string.
