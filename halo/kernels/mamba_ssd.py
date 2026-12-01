@@ -827,7 +827,7 @@ def _ssd_bwd_col_dx_db_ddt_kernel(
     ddt_n = tl.zeros((BLOCK_N,), dtype=tl.float32)
     dda_col = tl.zeros((BLOCK_N,), dtype=tl.float32)
 
-    # Zero-init dx[n] and db[n] accumulators via chunk_state + D contributions, then sweep m_start >= n_start.
+    # Store chunk_state + D contributions to dx and db, then accumulate intra-chunk diag into separate buffers or directly.
     d_val = tl.load(d_ptr + h).to(tl.float32) if HAS_D else 0.0
     dda_last_st = 0.0
     for p_start in range(0, head_dim, BLOCK_P):
@@ -866,9 +866,44 @@ def _ssd_bwd_col_dx_db_ddt_kernel(
                 other=0.0,
             ).to(tl.float32)
             dx_acc += d_val * do_n
+
+        dx_diag = tl.zeros((BLOCK_N, BLOCK_P), dtype=tl.float32)
+        for m_start in range(n_start, CHUNK_SIZE, BLOCK_M):
+            offs_m = m_start + tl.arange(0, BLOCK_M)
+            t_m = c * CHUNK_SIZE + offs_m
+            mask_m = t_m < seq_len
+            da_m = tl.load(da_cs_ptr + cs_base + offs_m * stride_cs_q, mask=mask_m, other=0.0)
+            bc_t = tl.zeros((BLOCK_N, BLOCK_M), dtype=tl.float32)
+            for k_start in range(0, state_size, BLOCK_K):
+                offs_k = k_start + tl.arange(0, BLOCK_K)
+                mask_k = offs_k < state_size
+                b_tile = tl.load(
+                    b_ptr + b * stride_b_b + t_n[:, None] * stride_b_l + g * stride_b_g + offs_k[None, :] * stride_b_n,
+                    mask=mask_n[:, None] & mask_k[None, :],
+                    other=0.0,
+                )
+                c_tile = tl.load(
+                    c_ptr + b * stride_c_b + t_m[:, None] * stride_c_l + g * stride_c_g + offs_k[None, :] * stride_c_n,
+                    mask=mask_m[:, None] & mask_k[None, :],
+                    other=0.0,
+                )
+                bc_t += tl.dot(b_tile, tl.trans(c_tile), out_dtype=tl.float32, input_precision=INPUT_PRECISION)
+            valid_t = (offs_m[None, :] >= offs_n[:, None]) & mask_m[None, :] & mask_n[:, None]
+            if HAS_SEQ_IDX:
+                seq_m = tl.load(seq_idx_ptr + b * stride_seq_b + t_m * stride_seq_l, mask=mask_m, other=-2)
+                valid_t = valid_t & (seq_m[None, :] == seq_n[:, None])
+            decay_t = tl.where(valid_t, tl.exp(tl.where(valid_t, da_m[None, :] - da_n[:, None], 0.0)), 0.0)
+            do_tile = tl.load(
+                dout_ptr + b * stride_do_b + t_m[:, None] * stride_do_l + h * stride_do_h + offs_p[None, :] * stride_do_p,
+                mask=mask_m[:, None] & mask_p[None, :],
+                other=0.0,
+            )
+            m_t = (bc_t * decay_t).to(do_tile.dtype)
+            dx_diag += tl.dot(m_t, do_tile, out_dtype=tl.float32, input_precision=INPUT_PRECISION)
+
         tl.store(
             dx_ptr + b * stride_x_b + t_n[:, None] * stride_x_l + h * stride_x_h + offs_p[None, :] * stride_x_p,
-            dx_acc,
+            dx_acc + dx_diag * dt_n[:, None],
             mask=mask_n[:, None] & mask_p[None, :],
         )
 
@@ -897,78 +932,56 @@ def _ssd_bwd_col_dx_db_ddt_kernel(
             mask=mask_n[:, None] & mask_k[None, :],
         )
 
-    # Sweep lower triangle row tiles m_start >= n_start.
+    # Sweep lower triangle row tiles m_start >= n_start for db_diag, ddt_n, dda_col (in [N, M] orientation).
     for m_start in range(n_start, CHUNK_SIZE, BLOCK_M):
         offs_m = m_start + tl.arange(0, BLOCK_M)
         t_m = c * CHUNK_SIZE + offs_m
         mask_m = t_m < seq_len
         da_m = tl.load(da_cs_ptr + cs_base + offs_m * stride_cs_q, mask=mask_m, other=0.0)
 
-        do_xt = tl.zeros((BLOCK_M, BLOCK_N), dtype=tl.float32)
+        x_dot = tl.zeros((BLOCK_N, BLOCK_M), dtype=tl.float32)
         for p_start in range(0, head_dim, BLOCK_P):
             offs_p = p_start + tl.arange(0, BLOCK_P)
             mask_p = offs_p < head_dim
-            do_tile = tl.load(
-                dout_ptr + b * stride_do_b + t_m[:, None] * stride_do_l + h * stride_do_h + offs_p[None, :] * stride_do_p,
-                mask=mask_m[:, None] & mask_p[None, :],
-                other=0.0,
-            )
             x_tile = tl.load(
                 x_ptr + b * stride_x_b + t_n[:, None] * stride_x_l + h * stride_x_h + offs_p[None, :] * stride_x_p,
                 mask=mask_n[:, None] & mask_p[None, :],
                 other=0.0,
             )
-            do_xt += tl.dot(do_tile, tl.trans(x_tile), out_dtype=tl.float32, input_precision=INPUT_PRECISION)
-
-        cb = tl.zeros((BLOCK_M, BLOCK_N), dtype=tl.float32)
-        for k_start in range(0, state_size, BLOCK_K):
-            offs_k = k_start + tl.arange(0, BLOCK_K)
-            mask_k = offs_k < state_size
-            c_tile = tl.load(
-                c_ptr + b * stride_c_b + t_m[:, None] * stride_c_l + g * stride_c_g + offs_k[None, :] * stride_c_n,
-                mask=mask_m[:, None] & mask_k[None, :],
-                other=0.0,
-            )
-            b_tile = tl.load(
-                b_ptr + b * stride_b_b + t_n[:, None] * stride_b_l + g * stride_b_g + offs_k[None, :] * stride_b_n,
-                mask=mask_n[:, None] & mask_k[None, :],
-                other=0.0,
-            )
-            cb += tl.dot(c_tile, tl.trans(b_tile), out_dtype=tl.float32, input_precision=INPUT_PRECISION)
-
-        valid = (offs_m[:, None] >= offs_n[None, :]) & mask_m[:, None] & mask_n[None, :]
-        if HAS_SEQ_IDX:
-            seq_m = tl.load(seq_idx_ptr + b * stride_seq_b + t_m * stride_seq_l, mask=mask_m, other=-2)
-            valid = valid & (seq_m[:, None] == seq_n[None, :])
-        decay = tl.where(valid, tl.exp(tl.where(valid, da_m[:, None] - da_n[None, :], 0.0)), 0.0)
-        m_tile = cb * decay
-        p_tile = do_xt * decay
-        pcb = p_tile * cb
-        ddt_n += tl.sum(pcb, axis=0)
-        dda_col -= tl.sum(pcb, axis=0) * dt_n
-
-        mt_dt = tl.trans(m_tile) * dt_n[:, None]
-        for p_start in range(0, head_dim, BLOCK_P):
-            offs_p = p_start + tl.arange(0, BLOCK_P)
-            mask_p = offs_p < head_dim
             do_tile = tl.load(
                 dout_ptr + b * stride_do_b + t_m[:, None] * stride_do_l + h * stride_do_h + offs_p[None, :] * stride_do_p,
                 mask=mask_m[:, None] & mask_p[None, :],
                 other=0.0,
             )
-            dx_prev = tl.load(
-                dx_ptr + b * stride_x_b + t_n[:, None] * stride_x_l + h * stride_x_h + offs_p[None, :] * stride_x_p,
-                mask=mask_n[:, None] & mask_p[None, :],
+            x_dot += tl.dot(x_tile, tl.trans(do_tile), out_dtype=tl.float32, input_precision=INPUT_PRECISION)
+
+        bc_t = tl.zeros((BLOCK_N, BLOCK_M), dtype=tl.float32)
+        for k_start in range(0, state_size, BLOCK_K):
+            offs_k = k_start + tl.arange(0, BLOCK_K)
+            mask_k = offs_k < state_size
+            b_tile = tl.load(
+                b_ptr + b * stride_b_b + t_n[:, None] * stride_b_l + g * stride_b_g + offs_k[None, :] * stride_b_n,
+                mask=mask_n[:, None] & mask_k[None, :],
                 other=0.0,
             )
-            dx_prev += tl.dot(mt_dt.to(do_tile.dtype), do_tile, out_dtype=tl.float32, input_precision=INPUT_PRECISION)
-            tl.store(
-                dx_ptr + b * stride_x_b + t_n[:, None] * stride_x_l + h * stride_x_h + offs_p[None, :] * stride_x_p,
-                dx_prev,
-                mask=mask_n[:, None] & mask_p[None, :],
+            c_tile = tl.load(
+                c_ptr + b * stride_c_b + t_m[:, None] * stride_c_l + g * stride_c_g + offs_k[None, :] * stride_c_n,
+                mask=mask_m[:, None] & mask_k[None, :],
+                other=0.0,
             )
+            bc_t += tl.dot(b_tile, tl.trans(c_tile), out_dtype=tl.float32, input_precision=INPUT_PRECISION)
 
-        dcb_t = tl.trans(p_tile) * dt_n[:, None]
+        valid_t = (offs_m[None, :] >= offs_n[:, None]) & mask_m[None, :] & mask_n[:, None]
+        if HAS_SEQ_IDX:
+            seq_m = tl.load(seq_idx_ptr + b * stride_seq_b + t_m * stride_seq_l, mask=mask_m, other=-2)
+            valid_t = valid_t & (seq_m[None, :] == seq_n[:, None])
+        decay_t = tl.where(valid_t, tl.exp(tl.where(valid_t, da_m[None, :] - da_n[:, None], 0.0)), 0.0)
+        p_t = x_dot * decay_t
+        pcb_t = p_t * bc_t
+        ddt_row = tl.sum(pcb_t, axis=1)
+        ddt_n += ddt_row
+        dda_col -= ddt_row * dt_n
+
         for k_start in range(0, state_size, BLOCK_K):
             offs_k = k_start + tl.arange(0, BLOCK_K)
             mask_k = offs_k < state_size
@@ -982,10 +995,10 @@ def _ssd_bwd_col_dx_db_ddt_kernel(
                 mask=mask_n[:, None] & mask_k[None, :],
                 other=0.0,
             )
-            db_prev += tl.dot(dcb_t.to(c_tile.dtype), c_tile, out_dtype=tl.float32, input_precision=INPUT_PRECISION)
+            db_step = tl.dot(p_t.to(c_tile.dtype), c_tile, out_dtype=tl.float32, input_precision=INPUT_PRECISION) * dt_n[:, None]
             tl.store(
                 db_heads_ptr + b * stride_dbh_b + t_n[:, None] * stride_dbh_l + h * stride_dbh_h + offs_k[None, :] * stride_dbh_n,
-                db_prev,
+                db_prev + db_step,
                 mask=mask_n[:, None] & mask_k[None, :],
             )
 
