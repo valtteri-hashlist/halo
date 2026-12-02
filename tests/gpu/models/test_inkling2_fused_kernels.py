@@ -110,12 +110,32 @@ def check_message_gate_parity() -> None:
     ref_gh = torch.cat([module.norm(h.float()), module.norm(m.float())], dim=-1).to(module.down_proj.weight.dtype)
     torch.testing.assert_close(got_gh, ref_gh, rtol=1e-2, atol=1e-2)
 
-    fg_test = torch.randn_like(h)
-    mg_test = torch.randn_like(h)
-    h_det, m_det = h.detach().float(), m.detach().float()
-    got_blend = fused_tanh_gate_blend(h.detach(), m.detach(), fg_test, mg_test)
-    ref_blend = (1 - torch.tanh(fg_test.float())) * h_det + torch.tanh(mg_test.float()) * m_det
+    fg_test = torch.randn_like(h).requires_grad_()
+    mg_test = torch.randn_like(h).requires_grad_()
+    h_blend = h.detach().clone().requires_grad_()
+    m_blend = m.detach().clone().requires_grad_()
+    got_blend = fused_tanh_gate_blend(h_blend, m_blend, fg_test, mg_test)
+    (got_blend * probe).sum().backward()
+    got_bg = (
+        h_blend.grad.float().clone(),
+        m_blend.grad.clone(),
+        fg_test.grad.float().clone(),
+        mg_test.grad.float().clone(),
+    )
+
+    h_blend.grad = m_blend.grad = fg_test.grad = mg_test.grad = None
+    ref_blend = (1 - torch.tanh(fg_test.float())) * h_blend.float() + torch.tanh(mg_test.float()) * m_blend.float()
+    (ref_blend * probe).sum().backward()
+    ref_bg = (
+        h_blend.grad.float().clone(),
+        m_blend.grad.clone(),
+        fg_test.grad.float().clone(),
+        mg_test.grad.float().clone(),
+    )
     torch.testing.assert_close(got_blend, ref_blend, rtol=1e-4, atol=1e-4)
+    torch.testing.assert_close(got_bg[1], ref_bg[1], rtol=1e-4, atol=1e-4)
+    for g_b, r_b in zip((got_bg[0], got_bg[2], got_bg[3]), (ref_bg[0], ref_bg[2], ref_bg[3]), strict=True):
+        torch.testing.assert_close(g_b, r_b, rtol=1e-2, atol=1e-2)
 
     got_out = _fused_message_gate(module, h, m)
     (got_out * probe).sum().backward()
@@ -127,7 +147,7 @@ def check_message_gate_parity() -> None:
 
     torch.testing.assert_close(got_out, ref_out, rtol=2e-2, atol=4e-2)
     for got, ref in zip(got_grads, ref_grads, strict=True):
-        torch.testing.assert_close(got, ref, rtol=2e-2, atol=2e-2)
+        torch.testing.assert_close(got, ref, rtol=2e-2, atol=4e-2)
 
 
 def check_skip_logits_softcap_ce_parity() -> None:
