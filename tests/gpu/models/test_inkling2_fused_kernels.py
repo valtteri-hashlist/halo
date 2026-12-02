@@ -18,8 +18,9 @@ from halo.kernels.inkling2_fused import (
     fused_dual_unweighted_rmsnorm_cat,
     fused_tanh_gate_blend,
 )
+from halo.models.families.inkling2 import apply_inkling2_patches
 from tests.common.harness import gpu_test_main, record_check
-from tests.common.inkling2 import TINY_INKLING2_LOOP_TEXT
+from tests.common.inkling2 import TINY_INKLING2_LOOP_TEXT, excite_messages, tiny_inkling2_loop_config
 from tests.common.rank_log import log
 
 DEV = "cuda"
@@ -103,6 +104,12 @@ def check_message_gate_parity() -> None:
     h.grad = m.grad = None
     for p in module.parameters():
         p.grad = None
+    got_gh = fused_dual_unweighted_rmsnorm_cat(h, m, _norm_eps(module.norm), module.down_proj.weight.dtype)
+    ref_gh = torch.cat([module.norm(h.float()), module.norm(m.float())], dim=-1).to(module.down_proj.weight.dtype)
+    log(
+        f"  message_gate gh max_diff={(got_gh - ref_gh).abs().max().item():.3e} "
+        f"mismatches={(got_gh != ref_gh).sum().item()}/{got_gh.numel()}"
+    )
     got_out = _fused_message_gate(module, h, m)
     (got_out * probe).sum().backward()
     got_grads = (
@@ -114,6 +121,54 @@ def check_message_gate_parity() -> None:
     torch.testing.assert_close(got_out, ref_out, rtol=1e-3, atol=1e-3)
     for got, ref in zip(got_grads, ref_grads, strict=True):
         torch.testing.assert_close(got, ref, rtol=2e-2, atol=2e-2)
+
+
+def check_skip_logits_softcap_ce_parity() -> None:
+    apply_inkling2_patches()
+    cfg = tiny_inkling2_loop_config()
+    cfg.text_config.final_logit_softcapping = 30.0
+    model = Inkling2LoopForConditionalGeneration(cfg).to(device=DEV, dtype=torch.bfloat16).train()
+    excite_messages(model)
+    for p in model.parameters():
+        p.requires_grad_(False)
+    for name, p in model.named_parameters():
+        if "q_proj" in name or "o_proj" in name:
+            p.requires_grad_(True)
+
+    gen = torch.Generator(device=DEV).manual_seed(17)
+    input_ids = torch.randint(0, cfg.text_config.unpadded_vocab_size, (2, 64), device=DEV, generator=gen)
+    labels = input_ids.clone()
+    labels[:, :12] = -100
+
+    out_ref = model(input_ids=input_ids, labels=labels, skip_logits=False, use_cache=False)
+    out_ref.loss.backward()
+    ref_grads = [p.grad.float().clone() for p in model.parameters() if p.grad is not None]
+    model.zero_grad(set_to_none=True)
+
+    out_fused = model(
+        input_ids=input_ids,
+        labels=labels,
+        skip_logits=True,
+        return_token_accuracy=True,
+        use_cache=False,
+    )
+    assert out_fused.logits is None
+    assert out_fused.token_accuracy is not None
+    out_fused.loss.backward()
+    fused_grads = [p.grad.float().clone() for p in model.parameters() if p.grad is not None]
+
+    shift_logits = out_ref.logits[:, :-1]
+    shift_labels = labels[:, 1:]
+    mask = shift_labels != -100
+    ref_acc = ((shift_logits.argmax(dim=-1) == shift_labels) & mask).float().sum() / mask.sum()
+    log(
+        f"  skip_logits softcap CE: loss_diff={(out_fused.loss - out_ref.loss).abs().item():.3e} "
+        f"acc_diff={(out_fused.token_accuracy - ref_acc).abs().item():.3e}"
+    )
+    torch.testing.assert_close(out_fused.loss, out_ref.loss, rtol=1e-3, atol=1e-3)
+    torch.testing.assert_close(out_fused.token_accuracy.float(), ref_acc, rtol=1e-3, atol=1e-3)
+    for got_g, ref_g in zip(fused_grads, ref_grads, strict=True):
+        torch.testing.assert_close(got_g, ref_g, rtol=2e-2, atol=2e-2)
 
 
 def bench_speedup_4k() -> None:
@@ -156,6 +211,7 @@ def run(ctx) -> dict:
     checks: dict[str, bool] = {}
     record_check(checks, "message_attn_res_parity", check_message_attention_residual_parity)
     record_check(checks, "message_gate_parity", check_message_gate_parity)
+    record_check(checks, "skip_logits_softcap_ce_parity", check_skip_logits_softcap_ce_parity)
     record_check(checks, "attn_res_speedup_4k", bench_speedup_4k)
     return {"checks": checks}
 

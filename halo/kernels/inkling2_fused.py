@@ -546,7 +546,9 @@ class _FusedAttnResidual(torch.autograd.Function):
             if num_blocks > 0:
                 coeff_b = coeff[:, :num_blocks, :].reshape(n_rows * num_blocks, num_queries).T
                 blocks_flat = blocks_2d.reshape(n_rows * num_blocks, hidden)
-                grad_q_f32 = grad_q_f32 + (coeff_b.to(blocks_2d.dtype) @ blocks_flat).float()
+                for start in range(0, blocks_flat.shape[0], 4096):
+                    end = min(start + 4096, blocks_flat.shape[0])
+                    grad_q_f32 = grad_q_f32 + coeff_b[:, start:end] @ blocks_flat[start:end].float()
             grad_queries = grad_q_f32.to(ctx.query_dtype)
 
         grad_blocks = (

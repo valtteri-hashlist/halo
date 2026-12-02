@@ -6,11 +6,13 @@ from __future__ import annotations
 
 import functools
 import math
+from dataclasses import dataclass
 
 import torch
 import torch.nn.functional as F
 import transformers.models.inkling2.modeling_inkling2 as inkling2_modeling
 import transformers.models.inkling2_loop.modeling_inkling2_loop as inkling2_loop_modeling
+from liger_kernel.transformers.model.loss_utils import LigerForCausalLMLoss
 
 from halo.kernels.inkling2_fused import (
     _norm_eps,
@@ -18,6 +20,7 @@ from halo.kernels.inkling2_fused import (
     fused_dual_unweighted_rmsnorm_cat,
     fused_tanh_gate_blend,
 )
+from halo.model_loading.liger.cross_entropy import unpack_cross_entropy_result
 from halo.models.attention.inkling2_relative_flex import INKLING2_RELATIVE_FLEX
 from halo.models.gradient_checkpointing import patch_layer_forward
 from halo.models.introspection.param_roles import FP32_INTERLAYER_RESIDUAL_ATTR
@@ -260,6 +263,57 @@ def _dynamic_short_convolution_forward(upstream):
 _CONVOLUTION_PARAMETERS = ("self", "hidden_states", "dynamic_input", "cache", "conv_mask", "cache_offset", "kwargs")
 
 
+def _fused_causal_lm_forward(upstream, base_output_cls, slice_logits_to_keep):
+    """Wrap ``Inkling2*`` causal/VLM forwards so ``skip_logits=True`` runs softcapped Liger FLCE."""
+
+    @dataclass
+    class _LigerInkling2Output(base_output_cls):
+        token_accuracy: torch.Tensor | None = None
+
+    @functools.wraps(upstream)
+    def forward(self, *args, **kwargs):
+        skip_logits = kwargs.pop("skip_logits", False)
+        return_token_accuracy = bool(kwargs.pop("return_token_accuracy", False))
+        shift_labels = kwargs.pop("shift_labels", None)
+        num_items_in_batch = kwargs.pop("num_items_in_batch", None)
+        ignore_index = kwargs.pop("ignore_index", -100)
+        use_token_scaling = kwargs.pop("use_token_scaling", None)
+        labels = kwargs.get("labels")
+        if not skip_logits or (labels is None and shift_labels is None):
+            return upstream(self, *args, **kwargs)
+
+        model_kwargs = dict(kwargs)
+        model_kwargs.pop("labels", None)
+        logits_to_keep = model_kwargs.pop("logits_to_keep", 0)
+        outputs = self.model(*args, **model_kwargs)
+        hidden_states = slice_logits_to_keep(outputs.last_hidden_state, logits_to_keep)
+        text_cfg = self.config.get_text_config()
+        unpadded = getattr(text_cfg, "unpadded_vocab_size", None)
+        lm_head_weight = self.lm_head.weight[:unpadded] if unpadded is not None else self.lm_head.weight
+        loss_kwargs = {} if use_token_scaling is None else {"use_token_scaling": use_token_scaling}
+        result = LigerForCausalLMLoss(
+            hidden_states=hidden_states,
+            lm_head_weight=lm_head_weight,
+            labels=labels,
+            hidden_size=self.lm_head.weight.shape[-1],
+            num_items_in_batch=num_items_in_batch,
+            ignore_index=ignore_index,
+            shift_labels=shift_labels,
+            final_logit_softcapping=getattr(text_cfg, "final_logit_softcapping", None),
+            return_token_accuracy=return_token_accuracy,
+            **loss_kwargs,
+        )
+        loss, _, token_accuracy, _ = unpack_cross_entropy_result(result)
+        fields = {
+            k: outputs[k]
+            for k in ("cache", "hidden_states", "attentions", "image_outputs", "video_outputs", "router_logits")
+            if k in outputs
+        }
+        return _LigerInkling2Output(loss=loss, logits=None, token_accuracy=token_accuracy, **fields)
+
+    return forward
+
+
 def _patch_module(modeling, prefix: str, decoder_layers: tuple[str, ...]) -> None:
     """One modeling module's copies of the Inkling 2 classes, ``prefix`` naming them (``Inkling2``, ``Inkling2Loop``)."""
 
@@ -306,6 +360,11 @@ def _patch_module(modeling, prefix: str, decoder_layers: tuple[str, ...]) -> Non
     for name in decoder_layers:
         layer = cls(name)
         patch_layer_forward(layer, _decoder_layer_forward(layer.forward))
+    output_cls = getattr(modeling, f"{prefix}CausalLMOutputWithPast")
+    for lm_name in (f"{prefix}ForCausalLM", f"{prefix}ForConditionalGeneration"):
+        lm_cls = getattr(modeling, lm_name, None)
+        if lm_cls is not None:
+            lm_cls.forward = _fused_causal_lm_forward(lm_cls.forward, output_cls, modeling.slice_logits_to_keep)
 
 
 def apply_inkling2_patches() -> None:
