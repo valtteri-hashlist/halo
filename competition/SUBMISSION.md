@@ -23,9 +23,10 @@ Alongside the fast tokenization path, `coordinated_pack` in `halo/data/pipeline/
 
 Measured via `scripts/benchmarks/reference/compare.py run mistral-small-4-tokenization-cpu16 --base 2ffbfc15639dc288163214618e17a2e76d63c1fa` on GCP `c2-standard-30` Intel Xeon CPU with 16 map workers pinned to CPUs 0-15 across 3 interleaved repeats per side plus 1 discarded warm-up launch per side:
 
-- `mistral-small-4-tokenization-cpu16`: `3,150,057.2 -> 5,964,392.8` text-tokens/s, `1.8934x` or `+89.34%`, outside the `0.0472` noise margin, with `inputs` and `batch_digests` passing on every repeat.
-- `mistral-small-4-data-processing-cpu16`: `2,491.2 -> 4,124.6` rows/s, `1.6557x` or `+65.57%`, outside the `0.0685` noise margin, with `inputs` and `batch_digests` passing on every repeat over `22,345` packed rows and `91,192,682` tokens.
-- Per-repeat rates for `mistral-small-4-tokenization-cpu16`: baseline `3,150,057.2`, `3,169,609.7`, and `2,995,804.9` text-tokens/s, and head `5,964,392.8`, `5,991,954.7`, and `5,860,574.8` text-tokens/s.
+- `mistral-small-4-tokenization-cpu16`: `2,934,813.7 -> 5,920,174.0` text-tokens/s, `2.0172x` or `+101.72%`, outside the `0.0719` noise margin, with `inputs` and `batch_digests` passing on every repeat.
+- `mistral-small-4-data-processing-cpu16`: `2,438.3 -> 4,142.3` rows/s, `1.6989x` or `+69.89%`, outside the `0.0253` noise margin, with `inputs` and `batch_digests` passing on every repeat.
+- Per-repeat rates for `mistral-small-4-tokenization-cpu16`: baseline `2,934,813.7`, `2,889,821.0`, and `2,995,364.9` text-tokens/s, and head `6,098,401.3`, `5,865,939.8`, and `5,920,174.0` text-tokens/s.
+- Per-repeat rates for `mistral-small-4-data-processing-cpu16`: baseline `2,438.3`, `2,377.4`, and `2,438.4` rows/s, and head `4,094.2`, `4,142.3`, and `4,146.6` rows/s.
 
 ## How to reproduce
 
