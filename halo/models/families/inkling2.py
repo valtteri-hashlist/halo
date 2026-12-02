@@ -8,7 +8,6 @@ import functools
 import math
 
 import torch
-import torch.nn as nn
 import torch.nn.functional as F
 import transformers.models.inkling2.modeling_inkling2 as inkling2_modeling
 import transformers.models.inkling2_loop.modeling_inkling2_loop as inkling2_loop_modeling
@@ -106,7 +105,7 @@ def _relative_position_bias_forward(upstream):
             return upstream(self, hidden_states, relative_distance, position_ids)
         relative_states = self.linear(hidden_states).view(*hidden_states.shape[:-1], self.num_heads, -1)
         relative_states = self.norm(relative_states, position_ids)
-        # Emit contiguous [batch, heads, q_len, rel_extent] directly so FlexAttention fwd/bwd needs zero 384 MB transpose copy.
+        # Emit contiguous [batch, heads, q_len, rel_extent] directly so FlexAttention needs zero transpose copy.
         return relative_states.transpose(1, 2).contiguous() @ self.proj
 
     return forward

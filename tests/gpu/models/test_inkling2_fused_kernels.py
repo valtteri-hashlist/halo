@@ -144,7 +144,10 @@ def bench_speedup_4k() -> None:
         run_once(fused_attn_residual)
     torch.cuda.synchronize()
     fused_ms = (time.perf_counter() - t1) * 100
-    log(f"  msg_attn_res 4k x (3+1) x 2304 fwd+bwd: eager {eager_ms:.3f} ms vs fused {fused_ms:.3f} ms ({eager_ms / fused_ms:.2f}x)")
+    log(
+        f"  msg_attn_res 4k x (3+1) x 2304 fwd+bwd: eager {eager_ms:.3f} ms vs fused {fused_ms:.3f} ms "
+        f"({eager_ms / fused_ms:.2f}x)"
+    )
     assert fused_ms < eager_ms
 
 

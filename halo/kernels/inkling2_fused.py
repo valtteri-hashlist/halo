@@ -658,10 +658,13 @@ class _FusedAttnResidual(torch.autograd.Function):
             )
             grad_queries = partial_dq.sum(dim=0).to(ctx.query_dtype)
 
+        grad_blocks = (
+            db.view(*ctx.prefix, num_blocks, hidden)
+            if num_blocks > 0
+            else blocks_2d.new_empty(*ctx.prefix, 0, hidden)
+        )
         return (
-            (db.view(*ctx.prefix, num_blocks, hidden) if num_blocks > 0 else blocks_2d.new_empty(*ctx.prefix, 0, hidden))
-            if need_db
-            else None,
+            grad_blocks if need_db else None,
             dp.view(*ctx.prefix, hidden) if need_dp else None,
             grad_queries,
             None,
@@ -812,8 +815,16 @@ class _FusedDualRMSNormCat(torch.autograd.Function):
         go_2d = grad_out.reshape(n_rows, 2 * hidden_dim)
         if go_2d.stride(-1) != 1:
             go_2d = go_2d.contiguous()
-        dh = torch.empty((n_rows, hidden_dim), device=h_2d.device, dtype=ctx.h_dtype) if need_h else h_2d.new_empty((1, 1))
-        dm = torch.empty((n_rows, hidden_dim), device=m_2d.device, dtype=ctx.m_dtype) if need_m else m_2d.new_empty((1, 1))
+        dh = (
+            torch.empty((n_rows, hidden_dim), device=h_2d.device, dtype=ctx.h_dtype)
+            if need_h
+            else h_2d.new_empty((1, 1))
+        )
+        dm = (
+            torch.empty((n_rows, hidden_dim), device=m_2d.device, dtype=ctx.m_dtype)
+            if need_m
+            else m_2d.new_empty((1, 1))
+        )
         block_h = triton.next_power_of_2(hidden_dim)
         _dual_rmsnorm_cat_bwd_kernel[(n_rows,)](
             h_2d,
