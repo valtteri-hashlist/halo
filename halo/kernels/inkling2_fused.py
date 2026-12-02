@@ -261,23 +261,23 @@ def _attn_res_bwd_x_kernel(
         dgy0 += tl.sum(x * gy0[None, :], axis=1)
         dq0 += tl.sum(x * q0[None, :], axis=1)
         if NUM_Q >= 2:
-            gy1 = tl.load(
-                GO_ptr + n * stride_gon + stride_goq + h_offs * stride_goh, mask=h_mask, other=0.0
-            ).to(tl.float32)
+            gy1 = tl.load(GO_ptr + n * stride_gon + stride_goq + h_offs * stride_goh, mask=h_mask, other=0.0).to(
+                tl.float32
+            )
             q1 = tl.load(Q_ptr + stride_qm + h_offs * stride_qh, mask=h_mask, other=0.0).to(tl.float32)
             dgy1 += tl.sum(x * gy1[None, :], axis=1)
             dq1 += tl.sum(x * q1[None, :], axis=1)
         if NUM_Q >= 3:
-            gy2 = tl.load(
-                GO_ptr + n * stride_gon + 2 * stride_goq + h_offs * stride_goh, mask=h_mask, other=0.0
-            ).to(tl.float32)
+            gy2 = tl.load(GO_ptr + n * stride_gon + 2 * stride_goq + h_offs * stride_goh, mask=h_mask, other=0.0).to(
+                tl.float32
+            )
             q2 = tl.load(Q_ptr + 2 * stride_qm + h_offs * stride_qh, mask=h_mask, other=0.0).to(tl.float32)
             dgy2 += tl.sum(x * gy2[None, :], axis=1)
             dq2 += tl.sum(x * q2[None, :], axis=1)
         if NUM_Q >= 4:
-            gy3 = tl.load(
-                GO_ptr + n * stride_gon + 3 * stride_goq + h_offs * stride_goh, mask=h_mask, other=0.0
-            ).to(tl.float32)
+            gy3 = tl.load(GO_ptr + n * stride_gon + 3 * stride_goq + h_offs * stride_goh, mask=h_mask, other=0.0).to(
+                tl.float32
+            )
             q3 = tl.load(Q_ptr + 3 * stride_qm + h_offs * stride_qh, mask=h_mask, other=0.0).to(tl.float32)
             dgy3 += tl.sum(x * gy3[None, :], axis=1)
             dq3 += tl.sum(x * q3[None, :], axis=1)
@@ -351,21 +351,21 @@ def _attn_res_bwd_x_kernel(
         q0 = tl.load(Q_ptr + h_offs * stride_qh, mask=h_mask, other=0.0).to(tl.float32)
         gu = w0[:, None] * gy0[None, :] + gs0_s[:, None] * q0[None, :]
         if NUM_Q >= 2:
-            gy1 = tl.load(
-                GO_ptr + n * stride_gon + stride_goq + h_offs * stride_goh, mask=h_mask, other=0.0
-            ).to(tl.float32)
+            gy1 = tl.load(GO_ptr + n * stride_gon + stride_goq + h_offs * stride_goh, mask=h_mask, other=0.0).to(
+                tl.float32
+            )
             q1 = tl.load(Q_ptr + stride_qm + h_offs * stride_qh, mask=h_mask, other=0.0).to(tl.float32)
             gu += w1[:, None] * gy1[None, :] + gs1_s[:, None] * q1[None, :]
         if NUM_Q >= 3:
-            gy2 = tl.load(
-                GO_ptr + n * stride_gon + 2 * stride_goq + h_offs * stride_goh, mask=h_mask, other=0.0
-            ).to(tl.float32)
+            gy2 = tl.load(GO_ptr + n * stride_gon + 2 * stride_goq + h_offs * stride_goh, mask=h_mask, other=0.0).to(
+                tl.float32
+            )
             q2 = tl.load(Q_ptr + 2 * stride_qm + h_offs * stride_qh, mask=h_mask, other=0.0).to(tl.float32)
             gu += w2[:, None] * gy2[None, :] + gs2_s[:, None] * q2[None, :]
         if NUM_Q >= 4:
-            gy3 = tl.load(
-                GO_ptr + n * stride_gon + 3 * stride_goq + h_offs * stride_goh, mask=h_mask, other=0.0
-            ).to(tl.float32)
+            gy3 = tl.load(GO_ptr + n * stride_gon + 3 * stride_goq + h_offs * stride_goh, mask=h_mask, other=0.0).to(
+                tl.float32
+            )
             q3 = tl.load(Q_ptr + 3 * stride_qm + h_offs * stride_qh, mask=h_mask, other=0.0).to(tl.float32)
             gu += w3[:, None] * gy3[None, :] + gs3_s[:, None] * q3[None, :]
 
@@ -550,9 +550,7 @@ class _FusedAttnResidual(torch.autograd.Function):
             grad_queries = grad_q_f32.to(ctx.query_dtype)
 
         grad_blocks = (
-            db.view(*ctx.prefix, num_blocks, hidden)
-            if num_blocks > 0
-            else blocks_2d.new_empty(*ctx.prefix, 0, hidden)
+            db.view(*ctx.prefix, num_blocks, hidden) if num_blocks > 0 else blocks_2d.new_empty(*ctx.prefix, 0, hidden)
         )
         return (
             grad_blocks if need_db else None,
@@ -641,14 +639,18 @@ def _dual_rmsnorm_cat_bwd_kernel(
         go_h = tl.load(GO_ptr + n * stride_gon + h_offs * stride_goh, mask=h_mask, other=0.0).to(tl.float32)
         u_h = h_val * inv_h
         dot_h = tl.sum(go_h * u_h, axis=0)
-        tl.store(DH_ptr + n * stride_dhn + h_offs * stride_dhh, inv_h * (go_h - u_h * (dot_h * (1.0 / H))), mask=h_mask)
+        tl.store(
+            DH_ptr + n * stride_dhn + h_offs * stride_dhh, inv_h * (go_h - u_h * (dot_h * (1.0 / H))), mask=h_mask
+        )
     if NEED_M:
         inv_m = tl.load(Inv_ptr + n * stride_in + 1)
         m_val = tl.load(M_ptr + n * stride_mn + h_offs * stride_mh, mask=h_mask, other=0.0).to(tl.float32)
         go_m = tl.load(GO_ptr + n * stride_gon + (H + h_offs) * stride_goh, mask=h_mask, other=0.0).to(tl.float32)
         u_m = m_val * inv_m
         dot_m = tl.sum(go_m * u_m, axis=0)
-        tl.store(DM_ptr + n * stride_dmn + h_offs * stride_dmh, inv_m * (go_m - u_m * (dot_m * (1.0 / H))), mask=h_mask)
+        tl.store(
+            DM_ptr + n * stride_dmn + h_offs * stride_dmh, inv_m * (go_m - u_m * (dot_m * (1.0 / H))), mask=h_mask
+        )
 
 
 class _FusedDualRMSNormCat(torch.autograd.Function):
@@ -812,9 +814,7 @@ def _tanh_gate_blend_bwd_kernel(
 
 class _FusedTanhGateBlend(torch.autograd.Function):
     @staticmethod
-    def forward(
-        ctx, hidden: torch.Tensor, message: torch.Tensor, fg_logits: torch.Tensor, mg_logits: torch.Tensor
-    ):
+    def forward(ctx, hidden: torch.Tensor, message: torch.Tensor, fg_logits: torch.Tensor, mg_logits: torch.Tensor):
         shape = hidden.shape
         h_c = hidden.contiguous()
         m_c = message.contiguous()

@@ -70,9 +70,7 @@ def _message_gate_forward(self, hidden_states: torch.Tensor, message: torch.Tens
 
 def _message_attention_residual_forward(self, block_states, partial_block_states, loop_layer_idx):
     """Inkling-2-Mini's messages via the fused Triton residual kernel."""
-    return fused_attn_residual(
-        block_states, partial_block_states, self.query[loop_layer_idx], _norm_eps(self.norm)
-    )
+    return fused_attn_residual(block_states, partial_block_states, self.query[loop_layer_idx], _norm_eps(self.norm))
 
 
 def _relative_distance_forward(upstream):
