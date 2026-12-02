@@ -30,9 +30,9 @@ environment_kwargs:
   submission_shaping_weight: 0.0
   reasoning_effort: random
   reasoning_effort_profiles:
-    low: {reasoning_budget: 2500, reasoning_price: 0.03}
-    medium: {reasoning_budget: 5000, reasoning_price: 0.02}
-    high: {reasoning_budget: 8000, reasoning_price: 0.01}
+    low: {reasoning_budget: 6000, reasoning_price: 0.004}
+    medium: {reasoning_budget: 12000, reasoning_price: 0.002}
+    high: {reasoning_budget: 24000, reasoning_price: 0.001}
 
 # --- Rewards ---
 rewards:
@@ -71,8 +71,8 @@ rollout_max_tokens: 9216
 rollout_max_answer_tokens: 3072
 rollout_max_episode_tokens: 32768
 rollout_reasoning_end_token: "<channel|>"
-reasoning_price_cap: 0.25
-reasoning_floor: 0.10
+reasoning_price_cap: 0.15
+reasoning_floor: 0.25
 enable_prefetch: false
 
 # --- Sequence Lengths ---
@@ -120,7 +120,7 @@ mask_truncated_completions: false
 # --- Training ---
 per_device_train_batch_size: 1
 gradient_accumulation_steps: 16
-max_steps: 60
+max_steps: 40
 learning_rate: 1.0e-05
 lr_scheduler_type: cosine
 warmup_steps: 5
