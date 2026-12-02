@@ -6,7 +6,7 @@
 model_name_or_path: Qwen/Qwen3-8B
 chat_template: jinja-templates/qwen3/qwen3-reasoning-effort.jinja
 force_chat_template: true
-attn_implementation: flash_attention_2
+attn_implementation: sdpa
 
 # --- Parallelism ---
 expert_parallel_size: 1
