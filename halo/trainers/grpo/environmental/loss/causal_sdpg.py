@@ -320,9 +320,12 @@ def env_sdpg_gate(
     loss_mask: torch.Tensor,
     advantages: torch.Tensor,
     gate_mode: EnvSDPGGateMode,
+    *,
+    dead_start_mask: torch.Tensor | None = None,
 ) -> torch.Tensor:
-    """Restrict ``loss_mask`` by ``gate_mode``: ``all_valid``, ``positive_advantage`` (``> 0``), or
-    ``zero_or_failed`` (``<= 0``)."""
+    """Restrict ``loss_mask`` by ``gate_mode``: ``all_valid``, ``positive_advantage`` (``> 0``),
+    ``zero_or_failed`` (``<= 0``), or ``zero_only`` (``0/G`` dead-start groups only, keeping mixed groups on pure
+    on-policy GRPO)."""
     if gate_mode == "all_valid":
         return loss_mask
     adv = advantages.unsqueeze(1) if advantages.dim() == 1 else advantages
@@ -330,6 +333,11 @@ def env_sdpg_gate(
         keep = adv > 0
     elif gate_mode == "zero_or_failed":
         keep = adv <= 0
+    elif gate_mode == "zero_only":
+        if dead_start_mask is not None:
+            keep = dead_start_mask.unsqueeze(1) if dead_start_mask.dim() == 1 else dead_start_mask
+        else:
+            keep = adv == 0
     else:
         raise ValueError(f"Unsupported sdpg_gate_mode {gate_mode!r}")
     if loss_mask.dtype == torch.bool:

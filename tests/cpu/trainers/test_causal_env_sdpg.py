@@ -705,5 +705,42 @@ def test_env_sdpg_rejects_invalid_exclude_tools():
         AsyncRolloutConfig(use_env_sdpg=False, sdpg_exclude_tools=["run_sim"])
 
 
+def test_env_sdpg_gate_zero_only_targets_dead_start_groups_only():
+    # Group 0: dead-start 0/2 (rewards [0, 0]); Group 1: mixed 1/2 ([1, 0]); Group 2: all-pass 2/2 ([1, 1]).
+    episodes = [
+        _multi_turn_episode(reward=0.0, solved=False, info_feedback="FAIL 0a"),
+        _multi_turn_episode(reward=0.0, solved=False, info_feedback="FAIL 0b"),
+        _multi_turn_episode(reward=1.0, solved=True, info_feedback="PASS 1a"),
+        _multi_turn_episode(reward=0.0, solved=False, info_feedback="FAIL 1b"),
+        _multi_turn_episode(reward=1.0, solved=True, info_feedback="PASS 2a"),
+        _multi_turn_episode(reward=1.0, solved=True, info_feedback="PASS 2b"),
+    ]
+    rows_per_ep = [
+        [TurnRow(torch.tensor([65, 66]), torch.tensor([11, 12]), torch.tensor([1, 1]), None, None, turn_msg_idx=1)]
+        for _ in episodes
+    ]
+    host = _sdpg_batch_host(
+        rows_per_ep,
+        num_generations=2,
+        sdpg_feedback_source="env_feedback",
+        sdpg_gate_mode="zero_only",
+        sdpg_rescue_degenerate_groups=True,
+    )
+    batch = host._build_training_tensors(
+        episodes,
+        device=torch.device("cpu"),
+        mode="train",
+        num_padding=0,
+        reasoning_tokens=[[] for _ in episodes],
+        expanded_contexts=[None] * len(episodes),
+    )
+    opd_active = batch[OPD_LOSS_MASK_KEY].any(dim=1).tolist()
+    # Only the 0/2 dead-start group (rows 0, 1) gets OPD; mixed (rows 2, 3) and all-pass (rows 4, 5) stay off.
+    assert opd_active == [True, True, False, False, False, False]
+    # Pure on-policy GRPO stays active on the mixed group (rows 2, 3) only.
+    grpo_active = batch["tool_mask"].any(dim=1).tolist()
+    assert grpo_active == [False, False, True, True, False, False]
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-v"]))

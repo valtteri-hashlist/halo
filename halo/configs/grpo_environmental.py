@@ -48,7 +48,7 @@ logger = logging.getLogger(__name__)
 _ROLLOUT_SERVER_KEYS = frozenset({"url", "group_port", "group_host", "node"})
 
 EnvSDPGFeedbackSource = Literal["answer", "env_feedback", "both"]
-EnvSDPGGateMode = Literal["all_valid", "positive_advantage", "zero_or_failed"]
+EnvSDPGGateMode = Literal["all_valid", "positive_advantage", "zero_or_failed", "zero_only"]
 
 ENV_SDPG_HINT_TEMPLATE = (
     "\n[Hindsight]\n"
@@ -268,7 +268,8 @@ class EnvSDPGArguments(SDPGArguments):
         default="all_valid",
         metadata={
             "help": "Which valid hindsight rows enter the OPD loss: 'all_valid', 'positive_advantage' (advantages > 0), "
-            "or 'zero_or_failed' (advantages <= 0, targeting failed attempts and 0/G dead-start groups)."
+            "'zero_or_failed' (advantages <= 0), or 'zero_only' (0/G dead-start degenerate groups only, leaving mixed "
+            "groups on pure on-policy GRPO)."
         },
     )
     sdpg_rescue_degenerate_groups: bool = field(

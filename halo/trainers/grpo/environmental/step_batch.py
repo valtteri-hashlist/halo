@@ -692,6 +692,7 @@ class StepBatchMixin:
         valid_rows = rows.to_rows(valid_mask)
         drop_opd = ~valid_rows
         degenerate_rows = None
+        dead_start_rows = None
         if mode == "train":
             if self.args.mask_truncated_completions:
                 truncated = torch.tensor(
@@ -703,12 +704,18 @@ class StepBatchMixin:
             env_rewards = torch.tensor([r.total_reward for r in rows.rollout_results], device=device)
             degenerate = degenerate_group_mask(env_rewards, num_generations, valid_mask=valid_mask)
             degenerate_rows = rows.to_rows(degenerate)
+            dead_start_rows = degenerate_rows & rows.to_rows(env_rewards <= 0.0)
             if self.async_config.drop_degenerate_groups and not self.async_config.sdpg_rescue_degenerate_groups:
                 drop_opd = drop_opd | degenerate_rows
 
         raw_trainable = step.tool_mask.bool() & (~step.negative_only).unsqueeze(1)
         (opd_loss_mask,) = narrow_loss_masks(drop_opd | ~has_hindsight, raw_trainable)
-        opd_loss_mask = env_sdpg_gate(opd_loss_mask, advantages, self.async_config.sdpg_gate_mode)
+        opd_loss_mask = env_sdpg_gate(
+            opd_loss_mask,
+            advantages,
+            self.async_config.sdpg_gate_mode,
+            dead_start_mask=dead_start_rows,
+        )
         if self.async_config.sdpg_mask_control_tokens:
             opd_loss_mask = mask_sdpg_control_tokens(opd_loss_mask, step.completion_ids, self._tokenizer)
         completion_mask = step.completion_mask & (
