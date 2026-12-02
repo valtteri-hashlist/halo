@@ -6,10 +6,7 @@ import torch
 import triton
 import triton.language as tl
 
-from halo.env import env_flag
 from halo.kernels.fused_glu import _computes_exactly
-
-_NEMOTRON_FUSED_ENABLED = env_flag("HALO_NEMOTRON_FUSED", True)
 
 _DTYPE_ALIGN_BYTES = 16
 
@@ -301,7 +298,7 @@ def can_fuse_group_rmsnorm_gated(
     gate: torch.Tensor | None,
     group_size: int,
 ) -> bool:
-    if not _NEMOTRON_FUSED_ENABLED or not x.is_cuda or not weight.is_cuda:
+    if not x.is_cuda or not weight.is_cuda:
         return False
     if x.dtype not in (torch.bfloat16, torch.float16, torch.float32):
         return False
@@ -377,6 +374,6 @@ class _FusedReLU2Function(torch.autograd.Function):
 
 def fused_relu2(x: torch.Tensor) -> torch.Tensor:
     """Fused ``relu(x)^2`` keeping ``x.dtype`` without promoting under autocast or keeping intermediate buffers."""
-    if not _NEMOTRON_FUSED_ENABLED or not x.is_cuda or x.dtype not in (torch.bfloat16, torch.float16, torch.float32):
+    if not x.is_cuda or x.dtype not in (torch.bfloat16, torch.float16, torch.float32):
         return torch.nn.functional.relu(x).square()
     return _FusedReLU2Function.apply(x)
