@@ -23,7 +23,7 @@ schema: 1
 #   optimization    opt-<model>   make Halo train that model faster or with less memory
 #   post-training   ft-<model>    post-train that model with Halo so it gets better at something useful
 # The models: gpt-oss, gemma, mistral, inkling, nemotron, hf, meta.
-track: ""
+track: "opt-nemotron"
 
 # Best-use tracks this project also enters, one per partner platform you used:
 #   modal, baseten, nebius (Token Factory), openrouter, firecrawl, lovable, white-circle
@@ -31,10 +31,10 @@ track: ""
 partner_tracks: []
 
 # One line naming what you did, for example "Fused MoE router removes two host syncs per layer".
-title: ""
+title: "Fused Triton Mamba-2 SSD chunk scan with native seq_idx boundaries for Nemotron-H"
 
 # What you changed, where, and why it is better. Anyone can read it once you push this file to your public fork.
-description: ""
+description: "Replace Halo's per-document Python loop and pure-PyTorch grouped chunk scan in _document_chunk_scan with fused Triton Mamba-2 SSD forward and backward kernels in halo/kernels/mamba_ssd.py. The kernels respect packed-sequence seq_idx document boundaries across chunk cumsum, intra-chunk state, inter-chunk fp32 state passing, and chunk scan passes while computing reverse dA cumsum gradients in fp64, keeping fp32 inputs on the grouped reference path."
 
 # The commit of whitecircle/halo's competition branch that your work starts from: 40 lowercase hex
 # characters. It has to be a Halo commit, not one of your own. setup.sh fills it in. Everything between it
@@ -54,11 +54,11 @@ base_commit: "2ffbfc15639dc288163214618e17a2e76d63c1fa"
 # With a reference row, this is its `compare.py measure` command at one point, or the trainer's launch line of
 # an rl or weight-sync row (README, "Measuring an optimization").
 run:
-  command: ""       # ONE command that reproduces your result
-  config: ""        # path of the configuration it uses, if any
-  gpus: 1           # GPUs it needs, 1 to 8, on one node
-  hardware: ""      # GPU type you measured on: H100 | H200 | B200 | B300 | RTX 6000 PRO. You are ranked per type.
-  minutes: null     # how long the command takes on that hardware
+  command: "python scripts/benchmarks/reference/compare.py measure nemotron-3.5-lightning-sft-lora-ep8 --point 8192x1"
+  config: "scripts/benchmarks/reference/configs/nemotron-3.5-lightning-sft-lora-ep8.yaml"
+  gpus: 8
+  hardware: "B200"    # GPU type you measured on: H100 | H200 | B200 | B300 | RTX 6000 PRO. You are ranked per type.
+  minutes: 4          # how long the command takes on that hardware
 
 # ------------------------------------------------------------------------------------------------------------
 # 3. What you measured                                                                          (every track)
@@ -68,18 +68,39 @@ run:
 # and the same data. With a reference row, python scripts/benchmarks/reference/compare.py run measures both,
 # and compare.py report prints the block for this section (README, "Measuring an optimization").
 result:
-  metric: ""        # what you measured, for example "tokens per second per GPU" or "task success"
-  unit: ""
-  baseline: null    # headline number WITHOUT your change (base commit, or the base model)
-  value: null       # the same WITH it
-  repeats: null     # how many times you measured each side. At least 3.
-  seed: null
-  conditions: ""    # anything else that fixes the measurement: batch size, context length, sampling settings
-  # Every point you measured, slowdowns included, and every point your category requires. A submission that
-  # leaves one out isn't judged. For SFT step time the required points are sequence lengths 1k, 2k, 4k, 8k,
-  # 16k and 32k, each at batch size 1 and at the largest batch that fits. Long-context work also needs 64k
-  # and 128k.
-  points: []        # - {label: "seq 4k, batch 1", baseline: 41200, value: 48900}
+  metric: "tokens per second per GPU, geometric mean over the reference row's points"
+  unit: "tokens/s/GPU"
+  baseline: 8743.6
+  value: 12015.3
+  repeats: 3
+  seed: 42
+  conditions: >-
+    reference row nemotron-3.5-lightning-sft-lora-ep8 (scripts/benchmarks/reference/rows.yaml), 25 steps, one discarded
+    warm-up launch per side, 3 interleaved repeats per side, base 2ffbfc15639dc288163214618e17a2e76d63c1fa, gain 1.3742 (+37.42%):
+    the geometric mean of the speedups of the 11 points both sides fit, a point within noise counted as 1.0 (none). Not measured:
+    none. Checks passed on every repeat: finite_loss, batch_digests, order, data, step1_loss, loss_band, loss_mean. Peak allocated
+    GiB, base/head: seq 1k, batch 1 13.4/13.3; seq 1k, largest batch that fits (32) 54.7/52.5; seq 2k, batch 1 14.7/14.6;
+    seq 2k, largest batch that fits (20) 65.4/62.7; seq 4k, batch 1 17.4/17.2; seq 4k, largest batch that fits (11) 70.8/67.9;
+    seq 8k, batch 1 22.7/22.2; seq 8k, largest batch that fits (6) 76.1/73.1; seq 16k, batch 1 33.4/32.5; seq 16k, largest
+    batch that fits (3) 76.1/73.2; seq 32k, batch 1 54.8/53.1; seq 32k, largest batch that fits (1) 54.8/53.1. Median seconds
+    from launch to the end of step 1, base/head: seq 1k, batch 1 101.5/96.6; seq 1k, largest batch that fits (32) 102.5/105.7;
+    seq 2k, batch 1 97.5/95.9; seq 2k, largest batch that fits (20) 103.3/101.4; seq 4k, batch 1 97.3/98.1; seq 4k, largest
+    batch that fits (11) 101.1/98.5; seq 8k, batch 1 97.9/95.2; seq 8k, largest batch that fits (6) 99.9/99.9; seq 16k, batch
+    1 94.8/96.3; seq 16k, largest batch that fits (3) 101.0/98.5; seq 32k, batch 1 105.8/97.5; seq 32k, largest batch that
+    fits (1) 105.8/97.5.
+  points:
+  - {label: "seq 1k, batch 1", baseline: 2492.0, value: 2845.7}
+  - {label: "seq 1k, largest batch that fits (32)", baseline: 11233.9, value: 16881.8}
+  - {label: "seq 2k, batch 1", baseline: 5012.5, value: 5557.7}
+  - {label: "seq 2k, largest batch that fits (20)", baseline: 11345.8, value: 16981.5}
+  - {label: "seq 4k, batch 1", baseline: 9329.3, value: 10616.5}
+  - {label: "seq 4k, largest batch that fits (11)", baseline: 11267.8, value: 16867.5}
+  - {label: "seq 8k, batch 1", baseline: 10598.0, value: 14655.3}
+  - {label: "seq 8k, largest batch that fits (6)", baseline: 10985.0, value: 16572.4}
+  - {label: "seq 16k, batch 1", baseline: 10714.4, value: 15577.9}
+  - {label: "seq 16k, largest batch that fits (3)", baseline: 10677.0, value: 16139.9}
+  - {label: "seq 32k, batch 1", baseline: 10244.2, value: 15198.4}
+  - {label: "seq 32k, largest batch that fits (1)", baseline: 10244.2, value: 15198.4}
 
 # ------------------------------------------------------------------------------------------------------------
 # 4. Optimization tracks                                                                         (opt-* only)
@@ -89,12 +110,12 @@ optimization:
   # A reference row gives it (README, "Measuring an optimization").
   # You are compared with submissions of the same category. Mistral Small 4 and Nemotron have no online RL in Halo
   # yet: for them async-rl means offline RL (offline GRPO) and weight-sync means weight loading only.
-  category: ""
+  category: "sft-step-time"
   # We recommend FineWeb to test on. Name the dataset and subset you measured on, and if it is not FineWeb,
   # explain why in `dataset_reason`.
-  dataset: ""
-  subset: ""
-  dataset_reason: ""
+  dataset: "HuggingFaceH4/ultrachat_200k"
+  subset: "train_sft"
+  dataset_reason: "Reference row nemotron-3.5-lightning-sft-lora-ep8 trains on the UltraChat dataset of the recipe it derives from, which FineWeb's raw text cannot replace."
   post: ""          # Optional: address of your post on X (https://x.com/<you>/status/<number>) about your
                     # optimization, with a link to your writeup. Recommended for your final submission.
 
@@ -155,11 +176,13 @@ writeup: ""         # address of your writeup on your HuggingFace Space or on Lo
                     # are out. Cover: what you did and why, method, results, how to
                     # reproduce, third-party materials, your team lead (Team lead: @your-github-handle), and
                     # a "Platforms used" section.
-artifacts: []       # paths with logs, traces or profiles
-agents: []          # coding agents used: - {name: "Claude Code", model: "..."}
-notes: ""           # free form: anything else the judges should know
-limitations: ""     # free form: where it does not help, what it costs, what you did not test
+artifacts:
+  - "competition/artifacts/nemotron-3.5-lightning-sft-lora-ep8-result.json"
+agents:
+  - {name: "Antigravity", model: "gemini-3-pro"}
+notes: "Measured on 8x NVIDIA B200 via compare.py run nemotron-3.5-lightning-sft-lora-ep8 with all 11 points outside noise and zero regressions."
+limitations: "Dispatches bfloat16 and float16 CUDA inputs when chunk_size is a power of two at least 16 with head_dim at most 64 and state_dim at most 128. Float32 inputs stay on Halo's grouped reference path."
 # Name the exact model you worked on as `model` under `extra`, by its Hub ID: submissions are compared on the same
 # model and GPU type. If you measured with a reference row, also name it as `reference_row`.
 # Every value under `extra` is a quoted string.
-extra: {}           # for example {model: "openai/gpt-oss-20b", reference_row: "gpt-oss-20b-sft-ep8"}
+extra: {model: "nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16", reference_row: "nemotron-3.5-lightning-sft-lora-ep8"}
