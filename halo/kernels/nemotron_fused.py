@@ -306,9 +306,7 @@ def can_fuse_group_rmsnorm_gated(
         return False
     if x.shape[-1] != weight.shape[0] or group_size <= 0 or x.shape[-1] % group_size != 0 or group_size > 2048:
         return False
-    if gate is not None and (not gate.is_cuda or gate.shape != x.shape):
-        return False
-    return True
+    return gate is None or (gate.is_cuda and gate.shape == x.shape)
 
 
 def fused_group_rmsnorm_gated(

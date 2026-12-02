@@ -16,7 +16,12 @@ import transformers.models.radio.modeling_radio as radio_modeling
 from torch import nn
 
 from halo.kernels.mamba_ssd import ssd_chunk_scan
-from halo.kernels.nemotron_fused import can_fuse_group_rmsnorm_gated, fused_group_rmsnorm_gated, fused_relu2, is_relu2_activation
+from halo.kernels.nemotron_fused import (
+    can_fuse_group_rmsnorm_gated,
+    fused_group_rmsnorm_gated,
+    fused_relu2,
+    is_relu2_activation,
+)
 from halo.models.attention.tensor_memo import TensorMemo
 from halo.models.gradient_checkpointing import patch_layer_forward
 from halo.models.row_documents import row_documents
