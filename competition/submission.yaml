@@ -17,9 +17,9 @@ base_commit: "2ffbfc15639dc288163214618e17a2e76d63c1fa"
 
 run:
   command: >-
-    bash -lc 'apt-get update && apt-get install -y verilator iverilog yosys &&
-    torchrun --nproc_per_node=3 competition/halo_rtl/train_rtl.py
-    competition/halo_rtl/configs/gptoss-20b-rtl-causal-sdpg.yaml --report_to=none'
+    bash competition/halo_rtl/scripts/repro_train.sh
+    competition/halo_rtl/configs/gptoss-20b-rtl-causal-sdpg.yaml
+    train_clean_114.jsonl ./outputs/ft-gpt-oss
   config: "competition/halo_rtl/configs/gptoss-20b-rtl-causal-sdpg.yaml"
   gpus: 4
   hardware: "B200"
@@ -34,13 +34,13 @@ result:
   seed: 42
   conditions: >-
     unsloth/gpt-oss-20b-BF16 LoRA r=64 alpha=128, 60 steps, 4x B200 (1 vLLM + 3 ZeRO-2 trainer ranks),
-    114 audited clean-room RTL tasks (0 overlap with eval/ood/fresh splits), eval seeds [101, 202, 303],
-    max_turns 12, temperature 0.6, max_tokens 8192
+    114 audited clean-room RTL tasks (train_clean_114.jsonl, 0 overlap with eval/ood/fresh splits),
+    eval seeds [101, 202, 303], max_turns 12, temperature 0.6, max_tokens 8192
   points:
     - {label: "fixed_eval pass@1 (60 tasks, 180 eps)", baseline: 50.6, value: 62.2}
     - {label: "fixed_eval pass@3 (60 tasks)", baseline: 73.3, value: 80.0}
-    - {label: "fixed_eval lint_clean (percent)", baseline: 75.0, value: 84.4}
-    - {label: "fixed_eval synth_clean (percent)", baseline: 91.1, value: 93.3}
+    - {label: "fixed_eval lint_clean (percent)", baseline: 78.9, value: 84.4}
+    - {label: "fixed_eval synth_clean (percent)", baseline: 93.3, value: 93.3}
     - {label: "fixed_eval protocol_fsm pass@1 (0/G dead-start family)", baseline: 5.6, value: 8.3}
     - {label: "fixed_eval protocol_fsm pass@3 (0/G dead-start family)", baseline: 16.7, value: 25.0}
     - {label: "ood_family dsp_pipe pass@1 (36 unseen tasks, 108 eps)", baseline: 13.0, value: 13.0}
@@ -48,8 +48,8 @@ result:
     - {label: "fresh_ood_s9999 pass@1 (18 fresh tasks, 54 eps)", baseline: 40.7, value: 51.8}
     - {label: "fresh_ood_s9999 pass@3 (18 fresh tasks)", baseline: 61.1, value: 66.7}
     - {label: "fresh_ood_s9999 protocol_fsm pass@1 (0/G dead-start family)", baseline: 0.0, value: 11.1}
-    - {label: "fresh_ood_s9999 lint_clean (percent)", baseline: 72.2, value: 85.2}
-    - {label: "fresh_ood_s9999 synth_clean (percent)", baseline: 88.9, value: 94.4}
+    - {label: "fresh_ood_s9999 lint_clean (percent)", baseline: 70.4, value: 85.2}
+    - {label: "fresh_ood_s9999 synth_clean (percent)", baseline: 96.3, value: 94.4}
     - {label: "general_nonregression overall (40 items, percent)", baseline: 97.5, value: 97.5}
     - {label: "zero_tool failure rate across 342 eps (percent, lower is better)", baseline: 18.4, value: 0.9}
     - {label: "fixed_eval avg tokens per episode (lower is better)", baseline: 29491.6, value: 43068.2}
@@ -70,18 +70,16 @@ finetune:
   checkpoint: "https://huggingface.co/valtteri-hashlist/halo-gpt-oss-20b-causal-sdpg-rtl"
   recipe: "competition/halo_rtl/configs/gptoss-20b-rtl-causal-sdpg.yaml"
   command: >-
-    torchrun --nproc_per_node=3 competition/halo_rtl/train_rtl.py
-    competition/halo_rtl/configs/gptoss-20b-rtl-causal-sdpg.yaml --report_to=none
+    bash competition/halo_rtl/scripts/repro_train.sh
+    competition/halo_rtl/configs/gptoss-20b-rtl-causal-sdpg.yaml
+    train_clean_114.jsonl ./outputs/ft-gpt-oss
   dataset: "https://huggingface.co/datasets/valtteri-hashlist/halo-rtl-cleanroom"
   dataset_code: "competition/halo_rtl/halo_rtl/tasks.py"
   generated_with:
     - "clean-room procedural RTL generator (competition/halo_rtl/halo_rtl/tasks.py) verified by Verilator 5.020, Icarus Verilog 12.0, and Yosys 0.33"
   eval_command: >-
-    python3 -m halo_rtl.eval_rtl --backend openai --base-url http://127.0.0.1:8000/v1
-    --model valtteri-hashlist/halo-gpt-oss-20b-causal-sdpg-rtl
-    --eval-jsonl eval.jsonl --ood-family-jsonl ood_family.jsonl
-    --fresh-seed 9999 --fresh-count 18 --seeds 101 202 303
-    --max-turns 12 --temperature 0.6 --max-tokens 8192
+    bash competition/halo_rtl/scripts/repro_eval.sh
+    valtteri-hashlist/halo-gpt-oss-20b-causal-sdpg-rtl ./outputs/eval-rtl
   eval_data: "https://huggingface.co/datasets/valtteri-hashlist/halo-rtl-cleanroom"
   post: ""
 
@@ -118,9 +116,10 @@ notes: >-
   https://huggingface.co/valtteri-hashlist/halo-gpt-oss-20b-grpo-1bit-rtl for full ablation reproducibility.
   Private HuggingFace repos and final_review remain gated until owner approval before the Dec 10 cutoff.
 limitations: >-
-  Arm 2 v3 (zero_or_failed gating) improves fixed_eval pass@1 (62.2 vs Arm 1 61.7), synth_clean (93.3 and 94.4),
-  and breaks the 0/G dead-start protocol_fsm family (8.3 fixed, 11.1 fresh OOD vs Arm 1 5.6 and 0.0), but trails
-  Arm 1 on the completely unseen ood_family dsp_pipe (13.0 vs 31.5 pass@1) and uses more tokens per episode than
-  base (43,068.2 vs 29,491.6). A follow-up zero_only dead-start-only gate (Arm 2 v4) is training to combine both.
+  Arm 2 v3 (zero_or_failed gating) improves fixed_eval pass@1 (62.2 vs Arm 1 61.7), preserves fixed synth_clean
+  at 93.3 (vs Arm 1 91.7) and fresh_ood synth_clean at 94.4 (vs base 96.3 and Arm 1 92.6), and breaks the 0/G
+  dead-start protocol_fsm family (8.3 fixed, 11.1 fresh OOD vs Arm 1 5.6 and 0.0), but trails Arm 1 on the
+  completely unseen ood_family dsp_pipe (13.0 vs 31.5 pass@1) and uses more tokens per episode than base
+  (43,068.2 vs 29,491.6). A follow-up zero_only dead-start-only gate (Arm 2 v4) is training to combine both.
 extra:
   model: "unsloth/gpt-oss-20b-BF16"

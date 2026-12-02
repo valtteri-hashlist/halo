@@ -18,10 +18,10 @@ Live B200 runs exposed two multi-turn hindsight failure modes. First, appending 
 
 On `unsloth/gpt-oss-20b-BF16` LoRA `r=64` trained for 60 steps on 4x B200 with seed `42` across 114 audited clean-room RTL tasks and evaluated over 3 seeds `101`, `202`, `303` with `max_turns=12`, `temperature=0.6`, and `max_tokens=8192`, `fixed_eval` pass@1 rose from `50.6%` to `62.2%`.
 
-- `fixed_eval`: pass@1 `50.6% -> 62.2%`, pass@3 `73.3% -> 80.0%`, `lint_clean` `75.0% -> 84.4%`, `synth_clean` `91.1% -> 93.3%`
+- `fixed_eval`: pass@1 `50.6% -> 62.2%`, pass@3 `73.3% -> 80.0%`, `lint_clean` `78.9% -> 84.4%`, `synth_clean` `93.3% -> 93.3%`
 - `fixed_eval` `protocol_fsm` dead-start family: pass@1 `5.6% -> 8.3%`, pass@3 `16.7% -> 25.0%`
 - `ood_family` `dsp_pipe` unseen family: pass@1 `13.0% -> 13.0%`, pass@3 `30.6% -> 33.3%`
-- `fresh_ood_s9999` fresh generator split: pass@1 `40.7% -> 51.8%`, pass@3 `61.1% -> 66.7%`, `protocol_fsm` `0.0% -> 11.1%`, `lint_clean` `72.2% -> 85.2%`, `synth_clean` `88.9% -> 94.4%`
+- `fresh_ood_s9999` fresh generator split: pass@1 `40.7% -> 51.8%`, pass@3 `61.1% -> 66.7%`, `protocol_fsm` `0.0% -> 11.1%`, `lint_clean` `70.4% -> 85.2%`, `synth_clean` `96.3% -> 94.4%`
 - General non-regression across 40 math, knowledge, instruction-following, and tool-use items: `97.5% -> 97.5%`
 - Zero-tool failure rate across all 342 eval episodes: `18.4% -> 0.9%`
 - `fixed_eval` average tokens per episode: `29,491.6 -> 43,068.2`
@@ -30,7 +30,7 @@ On `unsloth/gpt-oss-20b-BF16` LoRA `r=64` trained for 60 steps on 4x B200 with s
 ## How to reproduce
 
 ```bash
-bash -lc 'apt-get update && apt-get install -y verilator iverilog yosys && torchrun --nproc_per_node=3 competition/halo_rtl/train_rtl.py competition/halo_rtl/configs/gptoss-20b-rtl-causal-sdpg.yaml --report_to=none'
+bash competition/halo_rtl/scripts/repro_train.sh competition/halo_rtl/configs/gptoss-20b-rtl-causal-sdpg.yaml train_clean_114.jsonl ./outputs/ft-gpt-oss
 ```
 
 Requires 4x B200 GPUs with 1 vLLM rollout server and 3 ZeRO-2 trainer ranks. Runs in 284 minutes.
@@ -42,7 +42,7 @@ Requires 4x B200 GPUs with 1 vLLM rollout server and 3 ZeRO-2 trainer ranks. Run
 
 ## Limits
 
-Gating Causal Env-SDPG with `zero_or_failed` keeps reverse-KL active on failed rollouts inside mixed groups through Step 60. That raises `fixed_eval` to `62.2%` against `61.7%` for 1-bit GRPO, lifts `synth_clean` to `93.3%` and `94.4%`, and breaks `protocol_fsm`. It trails 1-bit GRPO on the unseen `dsp_pipe` family at `13.0%` vs `31.5%`, and raises episode token count from `29,491.6` to `43,068.2`. Our `zero_only` gate mode targets `0/G` dead-start groups so mixed groups stay on on-policy GRPO.
+Gating Causal Env-SDPG with `zero_or_failed` keeps reverse-KL active on failed rollouts inside mixed groups through Step 60. That raises `fixed_eval` to `62.2%` against `61.7%` for 1-bit GRPO, preserves `synth_clean` at `93.3%` on `fixed_eval` and `94.4%` on `fresh_ood_s9999` against `96.3%` base, and breaks `protocol_fsm`. It trails 1-bit GRPO on the unseen `dsp_pipe` family at `13.0%` vs `31.5%`, and raises episode token count from `29,491.6` to `43,068.2`. Our `zero_only` gate mode targets `0/G` dead-start groups so mixed groups stay on on-policy GRPO.
 
 ## Acknowledgment
 
