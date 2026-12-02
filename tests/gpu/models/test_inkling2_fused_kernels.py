@@ -79,7 +79,7 @@ def check_message_attention_residual_parity() -> None:
 
 
 def check_message_gate_parity() -> None:
-    cfg = SimpleNamespace(**TINY_INKLING2_LOOP_TEXT, _attn_implementation="eager")
+    cfg = SimpleNamespace(**TINY_INKLING2_LOOP_TEXT, rms_norm_eps=1e-6, _attn_implementation="eager")
     cfg.hidden_size = 2304
     hidden = cfg.hidden_size
     module = Inkling2LoopMessageGate(cfg).to(device=DEV, dtype=torch.bfloat16)

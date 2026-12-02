@@ -381,86 +381,6 @@ def _attn_res_bwd_x_kernel(
         tl.store(DP_ptr + n * stride_dpn + h_offs * stride_dph, grad_p, mask=h_mask)
 
 
-@triton.jit
-def _attn_res_bwd_dq_kernel(
-    B_ptr,
-    P_ptr,
-    Coeff_ptr,
-    PartialDQ_ptr,
-    stride_bn,
-    stride_bm,
-    stride_bh,
-    stride_pn,
-    stride_ph,
-    stride_cn,
-    stride_cm,
-    stride_cq,
-    stride_dq_split,
-    stride_dq_q,
-    stride_dq_h,
-    N,
-    K,
-    H,
-    SPLIT_N: tl.constexpr,
-    HAS_BLOCKS: tl.constexpr,
-    NUM_Q: tl.constexpr,
-    BLOCK_M: tl.constexpr,
-    BLOCK_H: tl.constexpr,
-):
-    split_id = tl.program_id(0)
-    h_pid = tl.program_id(1)
-    h_offs = h_pid * BLOCK_H + tl.arange(0, BLOCK_H)
-    h_mask = h_offs < H
-    m_offs = tl.arange(0, BLOCK_M)
-
-    rows_per_split = tl.cdiv(N, SPLIT_N)
-    n_start = split_id * rows_per_split
-    n_end = tl.minimum(n_start + rows_per_split, N)
-
-    dq0 = tl.zeros((BLOCK_H,), dtype=tl.float32)
-    dq1 = tl.zeros((BLOCK_H,), dtype=tl.float32)
-    dq2 = tl.zeros((BLOCK_H,), dtype=tl.float32)
-    dq3 = tl.zeros((BLOCK_H,), dtype=tl.float32)
-
-    for n in range(n_start, n_end):
-        x_p = tl.load(P_ptr + n * stride_pn + h_offs * stride_ph, mask=h_mask, other=0.0).to(tl.float32)
-        c0 = tl.load(Coeff_ptr + n * stride_cn + m_offs * stride_cm, mask=m_offs <= K, other=0.0)
-        if HAS_BLOCKS:
-            b_mask = (m_offs[:, None] < K) & h_mask[None, :]
-            x_b = tl.load(
-                B_ptr + n * stride_bn + m_offs[:, None] * stride_bm + h_offs[None, :] * stride_bh,
-                mask=b_mask,
-                other=0.0,
-            ).to(tl.float32)
-            x = tl.where((m_offs == K)[:, None], x_p[None, :], x_b)
-        else:
-            x = tl.where((m_offs == K)[:, None], x_p[None, :], 0.0)
-
-        dq0 += tl.sum(x * c0[:, None], axis=0)
-        if NUM_Q >= 2:
-            c1 = tl.load(Coeff_ptr + n * stride_cn + m_offs * stride_cm + stride_cq, mask=m_offs <= K, other=0.0)
-            dq1 += tl.sum(x * c1[:, None], axis=0)
-        if NUM_Q >= 3:
-            c2 = tl.load(
-                Coeff_ptr + n * stride_cn + m_offs * stride_cm + 2 * stride_cq, mask=m_offs <= K, other=0.0
-            )
-            dq2 += tl.sum(x * c2[:, None], axis=0)
-        if NUM_Q >= 4:
-            c3 = tl.load(
-                Coeff_ptr + n * stride_cn + m_offs * stride_cm + 3 * stride_cq, mask=m_offs <= K, other=0.0
-            )
-            dq3 += tl.sum(x * c3[:, None], axis=0)
-
-    base = PartialDQ_ptr + split_id * stride_dq_split + h_offs * stride_dq_h
-    tl.store(base, dq0, mask=h_mask)
-    if NUM_Q >= 2:
-        tl.store(base + stride_dq_q, dq1, mask=h_mask)
-    if NUM_Q >= 3:
-        tl.store(base + 2 * stride_dq_q, dq2, mask=h_mask)
-    if NUM_Q >= 4:
-        tl.store(base + 3 * stride_dq_q, dq3, mask=h_mask)
-
-
 class _FusedAttnResidual(torch.autograd.Function):
     @staticmethod
     def forward(ctx, block_states: torch.Tensor, partial: torch.Tensor, queries: torch.Tensor, eps: float):
@@ -621,38 +541,13 @@ class _FusedAttnResidual(torch.autograd.Function):
 
         grad_queries = None
         if need_dq:
-            split_n = min(16, n_rows)
-            block_hdq = 128
-            partial_dq = torch.empty(
-                (split_n, num_queries, hidden), device=partial_2d.device, dtype=torch.float32
-            )
-            _attn_res_bwd_dq_kernel[(split_n, triton.cdiv(hidden, block_hdq))](
-                blocks_2d,
-                partial_2d,
-                coeff,
-                partial_dq,
-                blocks_2d.stride(0),
-                blocks_2d.stride(1),
-                blocks_2d.stride(2),
-                partial_2d.stride(0),
-                partial_2d.stride(1),
-                coeff.stride(0),
-                coeff.stride(1),
-                coeff.stride(2),
-                partial_dq.stride(0),
-                partial_dq.stride(1),
-                partial_dq.stride(2),
-                n_rows,
-                num_blocks,
-                hidden,
-                SPLIT_N=split_n,
-                HAS_BLOCKS=num_blocks > 0,
-                NUM_Q=num_queries,
-                BLOCK_M=block_m,
-                BLOCK_H=block_hdq,
-                num_warps=4,
-            )
-            grad_queries = partial_dq.sum(dim=0).to(ctx.query_dtype)
+            coeff_p = coeff[:, num_blocks, :].T
+            grad_q_f32 = coeff_p @ partial_2d.float()
+            if num_blocks > 0:
+                coeff_b = coeff[:, :num_blocks, :].reshape(n_rows * num_blocks, num_queries).T
+                blocks_flat = blocks_2d.reshape(n_rows * num_blocks, hidden)
+                grad_q_f32 = grad_q_f32 + (coeff_b.to(blocks_2d.dtype) @ blocks_flat).float()
+            grad_queries = grad_q_f32.to(ctx.query_dtype)
 
         grad_blocks = (
             db.view(*ctx.prefix, num_blocks, hidden)
