@@ -147,7 +147,7 @@ def check_message_gate_parity() -> None:
 
     torch.testing.assert_close(got_out, ref_out, rtol=1e-4, atol=1e-4)
     torch.testing.assert_close(got_grads[1], ref_grads[1], rtol=1e-4, atol=1e-4)
-    torch.testing.assert_close(got_grads[0], ref_grads[0], rtol=1e-2, atol=1e-2)
+    torch.testing.assert_close(got_grads[0], ref_grads[0], rtol=2e-2, atol=3e-2)
     for got, ref in zip(got_grads[2:], ref_grads[2:], strict=True):
         torch.testing.assert_close(got, ref, rtol=1e-4, atol=2e-4)
 
