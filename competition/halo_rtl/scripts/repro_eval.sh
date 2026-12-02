@@ -17,7 +17,7 @@ fi
 
 mkdir -p "$OUT_DIR"
 DS_DIR="$(mktemp -d /tmp/halo-rtl-eval-XXXXXX)"
-PYTHONPATH="competition/halo_rtl:${PYTHONPATH:-}" python3 -m halo_rtl.tasks --out-dir "$DS_DIR"
+PYTHONPATH="competition/halo_rtl:${PYTHONPATH:-}" python3 -m halo_rtl.generator --split all --seed 2026 --out-dir "$DS_DIR"
 
 VLLM_PID=""
 cleanup() {
