@@ -80,7 +80,9 @@ def _group_rmsnorm_gated_fwd_kernel(
     tl.store(y_ptr + pid_r * stride_y_row + g_col_off, out.to(y_ptr.dtype.element_ty), mask=mask)
 
 
-@triton.jit(do_not_specialize=["n_rows", "n_row_chunks", "chunk_rows", "stride_x_row", "stride_g_row", "stride_dy_row"])
+@triton.jit(
+    do_not_specialize=["n_rows", "n_row_chunks", "chunk_rows", "stride_x_row", "stride_g_row", "stride_dy_row"]
+)
 def _group_rmsnorm_gated_bwd_kernel(
     x_ptr,
     w_ptr,

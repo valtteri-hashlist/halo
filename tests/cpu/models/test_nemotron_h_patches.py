@@ -589,7 +589,15 @@ def test_a_training_step_leaves_the_layer_scale_alone(patched):
         (_SCALE, "__init__"),
         (peft_tuners_utils, "_check_lora_target_modules_mamba"),
     ],
-    ids=["chunk_scan", "mixer_init", "mixer_forward", "norm_gated_forward", "mlp_forward", "layer_scale_init", "peft_mamba_check"],
+    ids=[
+        "chunk_scan",
+        "mixer_init",
+        "mixer_forward",
+        "norm_gated_forward",
+        "mlp_forward",
+        "layer_scale_init",
+        "peft_mamba_check",
+    ],
 )
 def test_a_moved_upstream_signature_refuses_every_patch(stock, monkeypatch, owner_name):
     owner, name = owner_name
