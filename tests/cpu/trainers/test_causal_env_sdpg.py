@@ -742,5 +742,117 @@ def test_env_sdpg_gate_zero_only_targets_dead_start_groups_only():
     assert grpo_active == [False, False, True, True, False, False]
 
 
+def test_build_causal_teacher_prompts_turn_scoped_next_edit_and_final_edit_only():
+    messages = [
+        Message.user("Fix Verilog module"),
+        Message.assistant(
+            "",
+            tool_calls=[{"id": "c1", "type": "function", "function": {"name": "write_rtl", "arguments": "{}"}}],
+            token_ids=[11, 12],
+            prompt_token_ids=[65, 66],
+        ),
+        Message.tool("Wrote v1", tool_call_id="c1", name="write_rtl"),
+        Message.assistant(
+            "",
+            tool_calls=[{"id": "c2", "type": "function", "function": {"name": "run_lint", "arguments": "{}"}}],
+            token_ids=[13, 14],
+            prompt_token_ids=[65, 66, 67],
+        ),
+        Message.tool("LINT_ERR_V1", tool_call_id="c2", name="run_lint"),
+        Message.assistant(
+            "",
+            tool_calls=[{"id": "c3", "type": "function", "function": {"name": "write_rtl", "arguments": "{}"}}],
+            token_ids=[15, 16],
+            prompt_token_ids=[65, 66, 67, 68],
+        ),
+        Message.tool("Wrote v2", tool_call_id="c3", name="write_rtl"),
+        Message.assistant(
+            "",
+            tool_calls=[{"id": "c4", "type": "function", "function": {"name": "run_sim", "arguments": "{}"}}],
+            token_ids=[17, 18],
+            prompt_token_ids=[65, 66, 67, 68, 69],
+        ),
+        Message.tool("SIM_ERR_V2", tool_call_id="c4", name="run_sim"),
+    ]
+    res = RolloutResult(
+        prompt="Fix Verilog module",
+        trajectory=Trajectory(
+            messages=messages,
+            total_reward=0.0,
+            done=True,
+            info={SDPG_FEEDBACK_INFO_KEY: "TERMINAL_VERDICT_V2"},
+        ),
+        total_reward=0.0,
+        metrics={SOLVE_RATE_KEY: 0.0},
+    )
+    rows = [
+        TurnRow(torch.tensor([65, 66]), torch.tensor([11, 12]), torch.tensor([1, 1]), None, None, turn_msg_idx=1),
+        TurnRow(torch.tensor([65, 66, 67]), torch.tensor([13, 14]), torch.tensor([1, 1]), None, None, turn_msg_idx=3),
+        TurnRow(
+            torch.tensor([65, 66, 67, 68]), torch.tensor([15, 16]), torch.tensor([1, 1]), None, None, turn_msg_idx=5
+        ),
+        TurnRow(
+            torch.tensor([65, 66, 67, 68, 69]),
+            torch.tensor([17, 18]),
+            torch.tensor([1, 1]),
+            None,
+            None,
+            turn_msg_idx=7,
+        ),
+    ]
+    errors = BatchBuildFence()
+    prompts_next, hint_next = build_causal_teacher_prompts(
+        rows,
+        [4],
+        [res],
+        [None],
+        tokenizer=_CharTokenizer(),
+        context_limit=4096,
+        template=ENV_SDPG_HINT_TEMPLATE,
+        feedback_source="env_feedback",
+        max_feedback_chars=512,
+        batch_errors=errors,
+        exclude_tools=["run_lint", "run_sim"],
+        feedback_scope="next_edit",
+    )
+    assert errors.reason is None
+    assert hint_next == [True, False, True, False]
+    dec0 = "".join(chr(i) for i in prompts_next[0].tolist())
+    dec2 = "".join(chr(i) for i in prompts_next[2].tolist())
+    # Edit 1 sees its own lint failure only, never Edit 2's sim failure or terminal verdict.
+    assert "LINT_ERR_V1" in dec0
+    assert "SIM_ERR_V2" not in dec0 and "TERMINAL_VERDICT_V2" not in dec0
+    # Edit 2 (final edit) sees its own sim failure + terminal verdict, never Edit 1's lint failure.
+    assert "SIM_ERR_V2" in dec2 and "TERMINAL_VERDICT_V2" in dec2
+    assert "LINT_ERR_V1" not in dec2
+
+    errors_final = BatchBuildFence()
+    prompts_final, hint_final = build_causal_teacher_prompts(
+        rows,
+        [4],
+        [res],
+        [None],
+        tokenizer=_CharTokenizer(),
+        context_limit=4096,
+        template=ENV_SDPG_HINT_TEMPLATE,
+        feedback_source="env_feedback",
+        max_feedback_chars=512,
+        batch_errors=errors_final,
+        exclude_tools=["run_lint", "run_sim"],
+        feedback_scope="final_edit_only",
+    )
+    assert errors_final.reason is None
+    assert hint_final == [False, False, True, False]
+    assert torch.equal(prompts_final[0], rows[0].prompt_ids)
+    assert "TERMINAL_VERDICT_V2" in "".join(chr(i) for i in prompts_final[2].tolist())
+
+
+def test_env_sdpg_rejects_invalid_feedback_scope():
+    with pytest.raises(ValueError, match="sdpg_feedback_scope"):
+        AsyncRolloutConfig(use_env_sdpg=True, sdpg_beta_base=0.1, sdpg_feedback_scope="invalid")  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="use_env_sdpg"):
+        AsyncRolloutConfig(use_env_sdpg=False, sdpg_feedback_scope="next_edit")
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-v"]))

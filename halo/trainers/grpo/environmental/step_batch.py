@@ -215,6 +215,7 @@ class StepBatchMixin:
                 max_feedback_chars=self.async_config.sdpg_max_feedback_chars,
                 batch_errors=self._batch_errors,
                 exclude_tools=self.async_config.sdpg_exclude_tools,
+                feedback_scope=self.async_config.sdpg_feedback_scope,
             )
         # Fences the row-shape failures tokenization recorded (a context overflow, a malformed routing payload).
         self._batch_errors.reject()

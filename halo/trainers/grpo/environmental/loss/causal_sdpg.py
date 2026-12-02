@@ -11,6 +11,7 @@ import torch
 from halo.configs.distillation import SDPGArguments
 from halo.configs.grpo_environmental import (
     ENV_SDPG_HINT_TEMPLATE,
+    EnvSDPGFeedbackScope,
     EnvSDPGFeedbackSource,
     EnvSDPGGateMode,
 )
@@ -90,32 +91,66 @@ def _splice_hint_into_prompt(
     return torch.cat([prompt_ids, hint_tensor])
 
 
+def _next_edit_assistant_idx(
+    result: RolloutResult,
+    start_idx: int,
+    excluded: frozenset[str],
+) -> int | None:
+    """Index of the next assistant message at or after ``start_idx`` that is not purely in ``excluded``."""
+    trajectory = result.trajectory
+    if trajectory is None:
+        return None
+    messages = trajectory.messages
+    for idx in range(start_idx, len(messages)):
+        if messages[idx].role != "assistant":
+            continue
+        if excluded:
+            tools = _turn_tool_names(result, idx)
+            if tools and all(name in excluded for name in tools):
+                continue
+        return idx
+    return None
+
+
 def extract_causal_feedback(
     result: RolloutResult,
     turn_msg_idx: int | None,
     max_feedback_chars: int,
+    *,
+    feedback_scope: EnvSDPGFeedbackScope = "episode",
+    exclude_tools: Sequence[str] = (),
 ) -> str | None:
     """Subsequent environment/tool observations after ``turn_msg_idx`` plus ``trajectory.info['sdpg_feedback']``,
-    explicitly capped at ``max_feedback_chars`` characters. Raises ``TypeError`` on a non-string info payload."""
+    scoped by ``feedback_scope`` and explicitly capped at ``max_feedback_chars`` characters. Raises ``TypeError`` on a
+    non-string info payload."""
     trajectory = result.trajectory
     if trajectory is None:
         return None
     messages = trajectory.messages
     if turn_msg_idx is not None:
-        future_messages = messages[turn_msg_idx + 1 :]
+        start_idx = turn_msg_idx + 1
     else:
         first_assistant = next((idx for idx, msg in enumerate(messages) if msg.role == "assistant"), None)
-        future_messages = [] if first_assistant is None else messages[first_assistant + 1 :]
+        start_idx = len(messages) if first_assistant is None else first_assistant + 1
+
+    excluded = frozenset(exclude_tools)
+    next_edit_idx = None if feedback_scope == "episode" else _next_edit_assistant_idx(result, start_idx, excluded)
+    if feedback_scope == "final_edit_only" and next_edit_idx is not None:
+        return None
+
+    future_messages = messages[start_idx:] if next_edit_idx is None else messages[start_idx:next_edit_idx]
+    include_terminal_info = feedback_scope == "episode" or next_edit_idx is None
 
     parts: list[str] = []
-    info_feedback = trajectory.info.get(SDPG_FEEDBACK_INFO_KEY)
-    if info_feedback is not None:
-        if not isinstance(info_feedback, str):
-            raise TypeError(
-                f"trajectory.info[{SDPG_FEEDBACK_INFO_KEY!r}] must be str or None, got {type(info_feedback).__name__}"
-            )
-        if info_feedback.strip():
-            parts.append(info_feedback.strip())
+    if include_terminal_info:
+        info_feedback = trajectory.info.get(SDPG_FEEDBACK_INFO_KEY)
+        if info_feedback is not None:
+            if not isinstance(info_feedback, str):
+                raise TypeError(
+                    f"trajectory.info[{SDPG_FEEDBACK_INFO_KEY!r}] must be str or None, got {type(info_feedback).__name__}"
+                )
+            if info_feedback.strip():
+                parts.append(info_feedback.strip())
 
     for msg in future_messages:
         if msg.role not in _FEEDBACK_ROLES:
@@ -240,6 +275,7 @@ def build_causal_teacher_prompts(
     max_feedback_chars: int,
     batch_errors,
     exclude_tools: Sequence[str] = (),
+    feedback_scope: EnvSDPGFeedbackScope = "episode",
 ) -> tuple[list[torch.Tensor], list[bool]]:
     """Per-row teacher prompt token tensors (``[prompt + hindsight]``) and hindsight-availability flags. Context
     overflows and context-count mismatches are recorded on ``batch_errors`` so all ranks fail uniformly at the fence."""
@@ -283,7 +319,13 @@ def build_causal_teacher_prompts(
             feedback = (
                 None
                 if feedback_source == "answer"
-                else extract_causal_feedback(result, row.turn_msg_idx, max_feedback_chars)
+                else extract_causal_feedback(
+                    result,
+                    row.turn_msg_idx,
+                    max_feedback_chars,
+                    feedback_scope=feedback_scope,
+                    exclude_tools=exclude_tools,
+                )
             )
             hint = format_causal_hindsight_hint(
                 template,

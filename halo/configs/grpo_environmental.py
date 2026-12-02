@@ -48,6 +48,7 @@ logger = logging.getLogger(__name__)
 _ROLLOUT_SERVER_KEYS = frozenset({"url", "group_port", "group_host", "node"})
 
 EnvSDPGFeedbackSource = Literal["answer", "env_feedback", "both"]
+EnvSDPGFeedbackScope = Literal["episode", "next_edit", "final_edit_only"]
 EnvSDPGGateMode = Literal["all_valid", "positive_advantage", "zero_or_failed", "zero_only"]
 
 ENV_SDPG_HINT_TEMPLATE = (
@@ -235,6 +236,7 @@ class EnvSDPGArguments(SDPGArguments):
     ENV_SDPG_TUNABLES: ClassVar[tuple[str, ...]] = (
         *SDPGArguments.sdpg_field_names(),
         "sdpg_feedback_source",
+        "sdpg_feedback_scope",
         "sdpg_gate_mode",
         "sdpg_rescue_degenerate_groups",
         "sdpg_max_feedback_chars",
@@ -262,6 +264,15 @@ class EnvSDPGArguments(SDPGArguments):
         metadata={
             "help": "Hindsight signal fed to the privileged teacher: 'answer' (dataset answer column), 'env_feedback' "
             "(subsequent tool/env observations and trajectory.info['sdpg_feedback']), or 'both'."
+        },
+    )
+    sdpg_feedback_scope: EnvSDPGFeedbackScope = field(
+        default="episode",
+        metadata={
+            "help": "Turn-level causal scope of environment hindsight: 'episode' (all subsequent tool outputs plus "
+            "terminal sdpg_feedback on every non-excluded turn), 'next_edit' (each non-excluded edit turn sees only "
+            "the observations produced before the next edit turn, with terminal sdpg_feedback attached only to the "
+            "final edit turn), or 'final_edit_only' (hindsight active on the final non-excluded edit turn only)."
         },
     )
     sdpg_gate_mode: EnvSDPGGateMode = field(
@@ -332,6 +343,11 @@ class EnvSDPGArguments(SDPGArguments):
             raise ValueError(
                 f"{owner}: sdpg_feedback_source must be one of {get_args(EnvSDPGFeedbackSource)}, "
                 f"got {self.sdpg_feedback_source!r}"
+            )
+        if self.sdpg_feedback_scope not in get_args(EnvSDPGFeedbackScope):
+            raise ValueError(
+                f"{owner}: sdpg_feedback_scope must be one of {get_args(EnvSDPGFeedbackScope)}, "
+                f"got {self.sdpg_feedback_scope!r}"
             )
         if self.sdpg_gate_mode not in get_args(EnvSDPGGateMode):
             raise ValueError(
