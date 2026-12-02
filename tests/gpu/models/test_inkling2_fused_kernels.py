@@ -85,7 +85,7 @@ def check_message_gate_parity() -> None:
     cfg = SimpleNamespace(**TINY_INKLING2_LOOP_TEXT, rms_norm_eps=1e-6, _attn_implementation="eager")
     cfg.hidden_size = 2304
     hidden = cfg.hidden_size
-    module = Inkling2LoopMessageGate(cfg).to(device=DEV, dtype=torch.bfloat16)
+    module = Inkling2LoopMessageGate(cfg).to(device=DEV, dtype=torch.float32)
     gen = torch.Generator(device=DEV).manual_seed(11)
     with torch.no_grad():
         for p in module.parameters():
@@ -106,8 +106,8 @@ def check_message_gate_parity() -> None:
     h.grad = m.grad = None
     for p in module.parameters():
         p.grad = None
-    got_gh = fused_dual_unweighted_rmsnorm_cat(h, m, _norm_eps(module.norm), module.down_proj.weight.dtype)
-    ref_gh = torch.cat([module.norm(h.float()), module.norm(m.float())], dim=-1).to(module.down_proj.weight.dtype)
+    got_gh = fused_dual_unweighted_rmsnorm_cat(h, m, _norm_eps(module.norm), torch.bfloat16)
+    ref_gh = torch.cat([module.norm(h.float()), module.norm(m.float())], dim=-1).to(torch.bfloat16)
     torch.testing.assert_close(got_gh, ref_gh, rtol=1e-2, atol=1e-2)
 
     fg_test = torch.randn_like(h).requires_grad_()
@@ -145,9 +145,11 @@ def check_message_gate_parity() -> None:
         *(p.grad.float().clone() for p in module.parameters()),
     )
 
-    torch.testing.assert_close(got_out, ref_out, rtol=2e-2, atol=4e-2)
-    for got, ref in zip(got_grads, ref_grads, strict=True):
-        torch.testing.assert_close(got, ref, rtol=5e-2, atol=8e-2)
+    torch.testing.assert_close(got_out, ref_out, rtol=1e-4, atol=1e-4)
+    torch.testing.assert_close(got_grads[1], ref_grads[1], rtol=1e-4, atol=1e-4)
+    torch.testing.assert_close(got_grads[0], ref_grads[0], rtol=1e-2, atol=1e-2)
+    for got, ref in zip(got_grads[2:], ref_grads[2:], strict=True):
+        torch.testing.assert_close(got, ref, rtol=1e-4, atol=2e-4)
 
 
 def check_skip_logits_softcap_ce_parity() -> None:
