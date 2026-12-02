@@ -1,6 +1,7 @@
 """Rank-coordinated dataset map, filter, whole-dataset transform and pack: the load rank runs each operation to a
 deterministic cache file and the others load it back. Set ``HF_DATASETS_CACHE`` to a directory all ranks share."""
 
+import concurrent.futures
 import contextlib
 import functools
 import inspect
@@ -16,6 +17,7 @@ import datasets
 import numpy as np
 import pyarrow as pa
 import pyarrow.compute as pc
+import pyarrow.ipc as pa_ipc
 from datasets import Dataset, DatasetDict, load_from_disk
 from datasets import fingerprint as hf_fingerprint
 from multiprocess.reduction import ForkingPickler
@@ -423,11 +425,28 @@ def coordinated_map_and_filter(
     return filtered
 
 
-def _pack_batches(batch_starts: pa.Table, rows: Dataset, seq_length: int, strategy: str) -> pa.Table:
+def _pack_batches(batch_starts: pa.Table, rows: Dataset | pa.Table, seq_length: int, strategy: str) -> pa.Table:
     """Packed rows of each ``_PACK_BATCH_ROWS``-row batch from a ``batch_start``, packed alone as in TRL's map."""
     packer = _TRL_PACKERS[strategy]
     starts = batch_starts.column("batch_start").to_pylist()
+    if isinstance(rows, pa.Table):
+        return pa.concat_tables([packer(rows.slice(start, _PACK_BATCH_ROWS), seq_length) for start in starts])
     return pa.concat_tables([packer(rows[start : start + _PACK_BATCH_ROWS], seq_length) for start in starts])
+
+
+def write_arrow_stream_dataset(table: pa.Table, cache_path: str) -> Dataset:
+    """Write ``table`` as an Arrow IPC stream at ``cache_path`` atomically and open it as a ``Dataset``."""
+    os.makedirs(os.path.dirname(cache_path), exist_ok=True)
+    tmp_path = f"{cache_path}.tmp-{os.getpid()}-{uuid.uuid4().hex}"
+    try:
+        with pa.OSFile(tmp_path, "wb") as sink, pa_ipc.new_stream(sink, table.schema) as writer:
+            writer.write_table(table)
+        os.replace(tmp_path, cache_path)
+    except BaseException:
+        if os.path.exists(tmp_path):
+            os.unlink(tmp_path)
+        raise
+    return Dataset.from_file(cache_path)
 
 
 def coordinated_pack(
@@ -447,25 +466,41 @@ def coordinated_pack(
     # Wrapped rows once packed without ``seq_lengths``: a distinct name never serves those.
     cache_strategy = "wrapped_documents" if strategy == "wrapped" else strategy
     cache_file_name = packed_cache_file_name(documents, cache_strategy, seq_length, split)
-    # Workers split the map's input contiguously at any boundary, so its rows are the batches, never the documents.
-    batch_starts = Dataset.from_dict({"batch_start": list(range(0, len(dataset), _PACK_BATCH_ROWS))})
-    num_proc = max(1, min(num_proc, len(batch_starts)))  # no idle worker, and no datasets warning about one
-    pack = functools.partial(
-        _pack_batches, rows=documents.with_format("arrow"), seq_length=seq_length, strategy=strategy
-    )
-    if _maps_in_workers(num_proc):
-        pack = _PickledOnceCallable(pack, None, cache_file_name)
 
-    def pack_rows(**operation_kwargs) -> Dataset:
+    def _pack_table() -> pa.Table:
         if not len(dataset):  # inside the work, so a rank's empty shard raises on every rank
             raise ValueError(f"Cannot pack the {split} split: it has no rows.")
-        return batch_starts.with_format("arrow").map(
-            pack, batched=True, batch_size=1, remove_columns=["batch_start"], desc=operation_name, **operation_kwargs
-        )
+        table = documents.data
+        starts = list(range(0, len(table), _PACK_BATCH_ROWS))
+        workers = max(1, min(num_proc, len(starts)))
+        if workers > 1 and len(starts) > 1:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+                packed_slices = list(
+                    pool.map(
+                        lambda s: _pack_batches(pa.table({"batch_start": [s]}), table, seq_length, strategy),
+                        starts,
+                    )
+                )
+            return pa.concat_tables(packed_slices)
+        return _pack_batches(pa.table({"batch_start": starts}), table, seq_length, strategy)
 
-    packed = coordinated_dataset_operation(
-        pack_rows, dataset=dataset, operation_name=operation_name, num_proc=num_proc, cache_file_name=cache_file_name
-    )
+    if not datasets.is_caching_enabled() and get_local_world_size() == 1 and get_global_rank() == 0:
+        packed = Dataset(_pack_table())
+        stamp_cache_key(packed, cache_file_name)
+    else:
+        cache_dir = ensure_cache_dir()
+        cache_path = os.path.join(cache_dir, cache_file_name)
+
+        def pack_rows() -> Dataset:
+            if datasets.is_caching_enabled() and os.path.isfile(cache_path):
+                return Dataset.from_file(cache_path)
+            if is_fs_load_rank():
+                return write_arrow_stream_dataset(_pack_table(), cache_path)
+            return Dataset.from_file(cache_path)
+
+        packed = run_load_rank_first(pack_rows, operation_name)
+        stamp_cache_key(packed, cache_file_name)
+
     # TRL's own restore: the input's format, its format columns joined by the ones the packer added.
     source_format = documents.format
     added = [name for name in packed.column_names if name not in documents.column_names]

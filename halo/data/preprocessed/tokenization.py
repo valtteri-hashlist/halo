@@ -1,10 +1,16 @@
 """Offline tokenization of a corpus: text and VLM rows to input_ids, attention_mask and baked labels."""
 
+import concurrent.futures
 import functools
 import logging
+import os
 from collections.abc import Callable
 from typing import Any
 
+import datasets
+import numpy as np
+import pyarrow as pa
+import tokenizers
 import torch
 from datasets import Dataset, Features
 from jinja2 import TemplateError
@@ -21,7 +27,15 @@ from halo.data.completion_spans import (
     resolve_span_bounds,
 )
 from halo.data.conversation import TEMPLATE_COLUMN_KNOBS, reject_unsupported_media_parts, resolve_json_value
-from halo.data.pipeline.coordinated_map import coordinated_filter, coordinated_map, resolve_map_num_proc
+from halo.data.pipeline.coordinated_map import (
+    coordinated_filter,
+    coordinated_map,
+    ensure_cache_dir,
+    resolve_map_num_proc,
+    run_load_rank_first,
+    write_arrow_stream_dataset,
+)
+from halo.data.pipeline.map_cache_key import map_cache_file_name, stamp_cache_key
 from halo.data.pipeline.rejected_rows import is_valid_example, report_rejected_rows
 from halo.data.pipeline.text_rows import build_chat_row_processor, build_text_row_processor, text_render_kwargs
 from halo.data.pipeline.vlm_rows import build_vlm_history
@@ -42,6 +56,8 @@ from halo.model_loading.tokenizer_setup import (
     reject_unrendered_reasoning_effort,
     resolve_tokenizer,
 )
+from halo.runtime.filesystem import is_fs_load_rank
+from halo.runtime.ranks import get_global_rank, get_local_world_size
 
 logger = logging.getLogger(__name__)
 
@@ -214,6 +230,158 @@ def _bake_labels(
     )
 
 
+_FAST_TEXT_CHUNK_ROWS = 64
+
+
+def _encodings_to_arrow(
+    encodings: list[tokenizers.Encoding],
+    eos_id: int | None,
+    add_eos: bool,
+    truncate: bool,
+    cap: int,
+) -> pa.Table:
+    """Convert Rust ``Encoding`` objects into an Arrow table matching :func:`build_text_row_processor` and
+    :func:`is_valid_example`."""
+    ids_batch: list[list[int]] = []
+    lengths: list[int] = []
+    for enc in encodings:
+        ids = enc.ids
+        if truncate and len(ids) > cap:
+            ids = ids[:cap]
+        if add_eos:
+            ids = ids + [eos_id]
+        if ids:
+            ids_batch.append(ids)
+            lengths.append(len(ids))
+    if not ids_batch:
+        return pa.table(
+            {
+                "input_ids": pa.array([], type=pa.list_(pa.int32())),
+                "attention_mask": pa.array([], type=pa.list_(pa.int8())),
+            }
+        )
+    ids_col = pa.array(ids_batch, type=pa.list_(pa.int32()))
+    mask_flat = pa.array(np.ones(sum(lengths), dtype=np.int8))
+    offsets = pa.array(np.concatenate(([0], np.cumsum(lengths, dtype=np.int64))), type=pa.int32())
+    mask_col = pa.ListArray.from_arrays(offsets, mask_flat)
+    return pa.table({"input_ids": ids_col, "attention_mask": mask_col})
+
+
+def _encode_text_chunk_to_arrow(
+    texts: list[str],
+    backend: tokenizers.Tokenizer,
+    eos_id: int | None,
+    add_eos: bool,
+    truncate: bool,
+    cap: int,
+) -> pa.Table:
+    """Encode ``texts`` with Rust ``tokenizers`` (releasing the GIL) into an Arrow table."""
+    return _encodings_to_arrow(
+        backend.encode_batch_fast(texts, add_special_tokens=False), eos_id, add_eos, truncate, cap
+    )
+
+
+def _tokenize_text_fast(
+    dataset: Dataset,
+    tokenizer: PreTrainedTokenizer,
+    config: PreprocessingConfig,
+    split_name: str,
+) -> Dataset:
+    """Thread-parallel Rust tokenization straight into Arrow, avoiding per-row Python/multiprocessing IPC."""
+    backend: tokenizers.Tokenizer = tokenizer.backend_tokenizer
+    original_len = len(dataset)
+    eos_id = tokenizer.eos_token_id
+    add_eos = bool(config.append_eos and eos_id is not None)
+    truncate = not config.pack_sequences
+    cap = config.max_length - 1 if add_eos else config.max_length
+    workers = resolve_map_num_proc(config.num_proc)
+    cause = (
+        "a wrong field name (check conversation_field / text_field) or an "
+        "assistant_message_template that does not match the rendered assistant turn"
+    )
+    context = f"tokenization of '{split_name}' (rows over max_length={config.max_length})"
+    cache_file_name = map_cache_file_name(
+        "fast_text_tokenize",
+        _encode_text_chunk_to_arrow,
+        dataset,
+        f"tokenizing {split_name}",
+        {
+            "fn_kwargs": {
+                "max_length": config.max_length,
+                "text_field": config.text_field,
+                "append_eos": config.append_eos,
+                "pack_sequences": config.pack_sequences,
+                "tokenizer": tokenizer,
+            }
+        },
+    )
+
+    def _build_table() -> pa.Table:
+        texts = dataset.data.column(config.text_field).to_pylist()
+        valid_texts = [t for t in texts if isinstance(t, str) and t]
+        if not valid_texts:
+            if original_len > 0:
+                raise ValueError(
+                    f"Every example in the '{split_name}' split was dropped during tokenization "
+                    f"({original_len} → 0). The usual cause is {cause}, not max_length={config.max_length}. "
+                    f"Inspect one raw example against the config."
+                )
+            return _encodings_to_arrow([], eos_id, add_eos, truncate, cap)
+
+        chunks = [
+            valid_texts[i : i + _FAST_TEXT_CHUNK_ROWS]
+            for i in range(0, len(valid_texts), _FAST_TEXT_CHUNK_ROWS)
+        ]
+        # Rust tokenizers skips Rayon when TOKENIZERS_PARALLELISM=false (container default), so run a GIL-free
+        # ThreadPoolExecutor over chunks; when Rayon is active, batch-encode in Rust then convert chunks to Arrow.
+        rayon_off = os.environ.get("TOKENIZERS_PARALLELISM", "true").lower() in ("0", "false", "no", "off")
+        if rayon_off and workers > 1 and len(chunks) > 1:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=min(workers, len(chunks))) as pool:
+                tables = list(
+                    pool.map(
+                        lambda c: _encode_text_chunk_to_arrow(c, backend, eos_id, add_eos, truncate, cap),
+                        chunks,
+                    )
+                )
+        else:
+            encodings = backend.encode_batch_fast(valid_texts, add_special_tokens=False)
+            tables = [
+                _encodings_to_arrow(
+                    encodings[i : i + _FAST_TEXT_CHUNK_ROWS], eos_id, add_eos, truncate, cap
+                )
+                for i in range(0, len(encodings), _FAST_TEXT_CHUNK_ROWS)
+            ]
+        table = pa.concat_tables(tables)
+
+        filtered_len = len(table)
+        if original_len > 0 and filtered_len == 0:
+            raise ValueError(
+                f"Every example in the '{split_name}' split was dropped during tokenization "
+                f"({original_len} → 0). The usual cause is {cause}, not max_length={config.max_length}. "
+                f"Inspect one raw example against the config."
+            )
+        report_rejected_rows(original_len, filtered_len, context)
+        return table
+
+    if not datasets.is_caching_enabled() and get_local_world_size() == 1 and get_global_rank() == 0:
+        tokenized = Dataset(_build_table())
+        stamp_cache_key(tokenized, cache_file_name)
+        return tokenized
+
+    cache_path = os.path.join(ensure_cache_dir(), cache_file_name)
+
+    def _run_or_load() -> Dataset:
+        if datasets.is_caching_enabled() and os.path.isfile(cache_path):
+            return Dataset.from_file(cache_path)
+        if is_fs_load_rank():
+            return write_arrow_stream_dataset(_build_table(), cache_path)
+        return Dataset.from_file(cache_path)
+
+    tokenized = run_load_rank_first(_run_or_load, f"tokenizing {split_name}")
+    stamp_cache_key(tokenized, cache_file_name)
+    return tokenized
+
+
 def tokenize_dataset(
     dataset: Dataset,
     tokenizer: PreTrainedTokenizer,
@@ -231,6 +399,17 @@ def tokenize_dataset(
         eos_token_ids = resolve_label_eos_token_ids(config, tokenizer)
 
     logger.info(f"Tokenizing {split_name} split ({len(dataset)} examples)...")
+    if (
+        config.mode == "text"
+        and config.tokenizer_backend == "hf"
+        and isinstance(getattr(tokenizer, "backend_tokenizer", None), tokenizers.Tokenizer)
+        and config.text_field in dataset.column_names
+    ):
+        tokenized = _tokenize_text_fast(dataset, tokenizer, config, split_name)
+        tokenized = _bake_labels(tokenized, tokenizer, config, split_name, eos_token_ids)
+        _reject_fully_masked_labels(tokenized, split_name)
+        return tokenized
+
     tokenized = coordinated_map(
         dataset,
         _row_processor(config, tokenizer, eos_token_ids),
