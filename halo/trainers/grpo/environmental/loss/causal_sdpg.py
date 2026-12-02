@@ -223,7 +223,8 @@ def _turn_tool_names(result: RolloutResult, turn_msg_idx: int | None) -> list[st
 
 
 def _special_token_ids(tokenizer) -> set[int]:
-    """All special/control token IDs registered on ``tokenizer`` (e.g. ``<|end|>``, ``<|channel|>``, ``<channel|>``)."""
+    """All special/control token IDs registered on ``tokenizer`` (e.g. ``<|end|>``, ``<|channel|>``, ``<channel|>``,
+    and non-special added structural delimiters such as Qwen3 ``<think>``, ``</think>``, ``<tool_call>``)."""
     ids: set[int] = set()
     for tid in getattr(tokenizer, "all_special_ids", ()) or ():
         if isinstance(tid, int):
@@ -231,7 +232,13 @@ def _special_token_ids(tokenizer) -> set[int]:
     added = getattr(tokenizer, "added_tokens_decoder", None)
     if isinstance(added, dict):
         for tid, tok in added.items():
-            if isinstance(tid, int) and getattr(tok, "special", False):
+            if not isinstance(tid, int):
+                continue
+            if getattr(tok, "special", False):
+                ids.add(tid)
+                continue
+            content = getattr(tok, "content", None)
+            if isinstance(content, str) and len(content) >= 3 and content.startswith("<") and content.endswith(">"):
                 ids.add(tid)
     return ids
 

@@ -698,6 +698,28 @@ def test_mask_sdpg_control_tokens_zeros_special_and_channel_header():
     assert masked[1].tolist() == [True, True, True, False, True, True, True]
 
 
+def test_mask_sdpg_control_tokens_masks_non_special_added_delimiters():
+    class _AddedTok:
+        def __init__(self, content: str, special: bool = False):
+            self.content = content
+            self.special = special
+
+    class _Qwen3LikeTokenizer(_CharTokenizer):
+        all_special_ids = [151645]  # <|im_end|>
+        added_tokens_decoder = {
+            151645: _AddedTok("<|im_end|>", special=True),
+            151667: _AddedTok("<think>", special=False),
+            151668: _AddedTok("</think>", special=False),
+            151657: _AddedTok("<tool_call>", special=False),
+            151658: _AddedTok("</tool_call>", special=False),
+        }
+
+    comp_ids = torch.tensor([[151667, 65, 66, 151668, 151657, 67, 151658, 151645]], dtype=torch.long)
+    mask = torch.ones_like(comp_ids, dtype=torch.bool)
+    masked = mask_sdpg_control_tokens(mask, comp_ids, _Qwen3LikeTokenizer(), header_prefix_tokens=0)
+    assert masked[0].tolist() == [False, True, True, False, False, True, False, False]
+
+
 def test_env_sdpg_rejects_invalid_exclude_tools():
     with pytest.raises(ValueError, match="sdpg_exclude_tools"):
         AsyncRolloutConfig(use_env_sdpg=True, sdpg_beta_base=0.1, sdpg_exclude_tools=[""])
