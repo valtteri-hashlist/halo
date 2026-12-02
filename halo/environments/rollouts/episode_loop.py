@@ -35,6 +35,8 @@ _TURN_STAMPS = (
     "prompt_token_ids",
     "routing_mask",
     "routing_prompt_tokens",
+    "sampler_replay_key",
+    "sampler_replay_prompt_tokens",
     "thinking_cap",
     "reasoning_tokens",
     CUT_TOOL_CALLS_KEY,
@@ -88,6 +90,8 @@ class TurnGeneration:
     candidates: CandidateLogprobs | None = None
     routing_mask: str | None = None
     routing_prompt_tokens: int | None = None
+    sampler_replay_key: str | None = None
+    sampler_replay_prompt_tokens: int | None = None
     prompt_token_ids: list[int] | None = None
 
 
@@ -214,6 +218,9 @@ def step_context_from_generation(
     if captured and gen.routing_mask:
         step_ctx["routing_mask"] = gen.routing_mask
         step_ctx["routing_prompt_tokens"] = gen.routing_prompt_tokens
+    if captured and gen.sampler_replay_key:
+        step_ctx["sampler_replay_key"] = gen.sampler_replay_key
+        step_ctx["sampler_replay_prompt_tokens"] = gen.sampler_replay_prompt_tokens
     if captured and gen.prompt_token_ids:
         step_ctx["prompt_token_ids"] = gen.prompt_token_ids
     if thinking_cap is not None:

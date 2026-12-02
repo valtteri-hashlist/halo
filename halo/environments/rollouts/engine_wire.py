@@ -2,6 +2,8 @@
 which vLLM and SGLang request and return in different places."""
 
 import logging
+import os
+import uuid
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import replace
 from typing import Any
@@ -144,6 +146,7 @@ def turn_from_chat_completion(data: dict[str, Any], config: RolloutConfig) -> Tu
             or (choice.get("meta_info") or {}).get("routed_experts")
             or (data.get("sglext") or {}).get("routed_experts")
         )
+    sampler_replay_key = choice.get("sampler_replay_key") if config.capture_sampler_replay != "none" else None
     return TurnGeneration(
         text=text,
         tool_calls=msg.get("tool_calls") or [],
@@ -155,6 +158,8 @@ def turn_from_chat_completion(data: dict[str, Any], config: RolloutConfig) -> Tu
         routing_mask=routing_mask,
         # The engine's prompt length anchors the mask; the trainer's re-render can differ by a token.
         routing_prompt_tokens=usage.get("prompt_tokens") if routing_mask else None,
+        sampler_replay_key=sampler_replay_key,
+        sampler_replay_prompt_tokens=usage.get("prompt_tokens") if sampler_replay_key else None,
         prompt_token_ids=prompt_token_ids,
         finish_reason=get_finish_reason(
             choice, completion_tokens=usage.get("completion_tokens"), max_tokens=config.max_tokens
@@ -282,6 +287,13 @@ def capture_request_fields(config: RolloutConfig) -> dict[str, Any]:
     if config.capture_routed_experts and not is_vllm:
         # A per-request opt-in. start_len stays 0 so rows cover the full sequence, as build_rollout_routing expects.
         fields["return_routed_experts"] = True
+    if config.capture_sampler_replay != "none" and is_vllm:
+        root = config.capture_sampler_replay_dir or "/dev/shm/halo_sampler_replay"
+        replay_key = os.path.join(root, uuid.uuid4().hex)
+        fields["vllm_xargs"] = {
+            "sampler_replay_key": replay_key,
+            "sampler_replay_mode": config.capture_sampler_replay,
+        }
     return fields
 
 

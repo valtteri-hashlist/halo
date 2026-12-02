@@ -70,6 +70,10 @@ class RolloutConfig:
     capture_routed_experts: bool = False
     """Capture the engine's per-token MoE routing (the raw ``routed_experts`` payload) for R3 routing replay; needs
     ``--enable-return-routed-experts`` and the triton MoE backend the weight sync also needs."""
+    capture_sampler_replay: str = "none"
+    """Sampler Replay mode requested of vLLM ('none', 'final', 'layers_final', 'logits')."""
+    capture_sampler_replay_dir: str | None = None
+    """Shared node-local root directory for Sampler Replay trajectory files."""
     stop_token_ids: list[int] | None = None
     """Token ids that end a turn: the model's tool-call terminator, without which a non-eos terminator lets the model
     play the whole episode in one turn."""

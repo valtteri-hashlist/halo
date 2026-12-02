@@ -8,6 +8,7 @@ from halo.models.fp8_rollout import RolloutWeightPrecision
 
 _RLRRMode = Literal["hrr", "prr"]
 ScoreCenteringWeights = Literal["none", "tis", "mis"]
+SamplerReplayMode = Literal["none", "final", "layers_final", "logits"]
 
 
 def rlrr_arg_name(config_field: str) -> str:
@@ -434,3 +435,95 @@ class PhaseTimerArguments:
             "Phases: agent-docs/training-methods/async-grpo/monitoring.md#phase-times."
         },
     )
+
+
+@dataclass(frozen=True)
+class SamplerReplayConfig:
+    """Validated Sampler Replay settings (arXiv:2611.41862): replay tier, optional ATW threshold, and directory."""
+
+    mode: SamplerReplayMode = "none"
+    atw_threshold: float | None = None
+    replay_dir: str | None = None
+
+    @property
+    def replays_layers(self) -> bool:
+        return self.mode == "layers_final"
+
+    @property
+    def replays_final(self) -> bool:
+        return self.mode in ("final", "layers_final")
+
+    @property
+    def replays_logits(self) -> bool:
+        return self.mode == "logits"
+
+    @property
+    def fields(self) -> tuple[str, ...]:
+        if self.mode == "layers_final":
+            return ("layers", "final")
+        if self.mode == "final":
+            return ("final",)
+        if self.mode == "logits":
+            return ("logits",)
+        return ()
+
+
+@dataclass
+class SamplerReplayArguments(ValidatedConfig):
+    """Sampler Replay (arXiv:2611.41862) knobs for environmental GRPO."""
+
+    sampler_replay_mode: SamplerReplayMode = field(
+        default="none",
+        metadata={
+            "help": "Sampler Replay mode: 'none' (off), 'final' (STE-replay final norm output for exact full-vocab "
+            "score centering when lm_head is unquantized), 'layers_final' (full decoder-layer + final-norm STE "
+            "replay), or 'logits' (STE-replay full logits). See agent-docs/training-methods/async-grpo/objective.md."
+        },
+    )
+    sampler_replay_atw_threshold: float | None = field(
+        default=None,
+        metadata={
+            "help": "Activation Trust Weighting (ATW) threshold tau > 0 on hidden-state cosine distance "
+            "d_t = max_i(1 - cos(h_mu, h_pi)); per-token weight w_t = max(0, 1 - d_t / tau). Requires "
+            "sampler_replay_mode in ('final', 'layers_final')."
+        },
+    )
+    sampler_replay_dir: str | None = field(
+        default=None,
+        metadata={
+            "help": "Shared node-local directory for Sampler Replay trajectory files (default: /dev/shm/halo_sampler_replay). "
+            "Refused while sampler_replay_mode is 'none'."
+        },
+    )
+
+    def _validate_fields(self) -> None:
+        super()._validate_fields()
+        owner = type(self).__name__
+        if self.sampler_replay_mode not in get_args(SamplerReplayMode):
+            raise ValueError(
+                f"sampler_replay_mode must be one of {get_args(SamplerReplayMode)}, got {self.sampler_replay_mode!r}"
+            )
+        require_finite(
+            owner,
+            gt=0,
+            **present(sampler_replay_atw_threshold=self.sampler_replay_atw_threshold),
+        )
+        if self.sampler_replay_atw_threshold is not None and self.sampler_replay_mode not in ("final", "layers_final"):
+            raise ValueError(
+                f"{owner}: sampler_replay_atw_threshold requires hidden-state replay ('final' or 'layers_final'), "
+                f"got sampler_replay_mode={self.sampler_replay_mode!r}."
+            )
+        if self.sampler_replay_dir is not None and self.sampler_replay_mode == "none":
+            raise ValueError(
+                f"{owner}: sampler_replay_dir is set, but sampler_replay_mode is 'none', so replay is off and it "
+                "would do nothing."
+            )
+
+    def build_sampler_replay_config(self) -> SamplerReplayConfig | None:
+        if self.sampler_replay_mode == "none":
+            return None
+        return SamplerReplayConfig(
+            mode=self.sampler_replay_mode,
+            atw_threshold=self.sampler_replay_atw_threshold,
+            replay_dir=self.sampler_replay_dir,
+        )

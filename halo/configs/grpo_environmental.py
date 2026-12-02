@@ -26,6 +26,7 @@ from halo.configs.grpo import (
     PhaseTimerArguments,
     PromptDatasetArguments,
     RolloutWeightPrecisionArguments,
+    SamplerReplayArguments,
     ScoreCenteringArguments,
 )
 from halo.configs.rollout_arguments import RolloutBudgetArguments, RolloutSamplingArguments
@@ -385,6 +386,7 @@ class AsyncRolloutConfig(
     PackedMicrobatchArguments,
     PhaseTimerArguments,
     RolloutWeightPrecisionArguments,
+    SamplerReplayArguments,
     ScoreCenteringArguments,
     EnvSDPGArguments,
 ):
@@ -880,6 +882,8 @@ class AsyncRolloutConfig(
             capture_token_ids=self.train_on_sampled_tokens,
             capture_candidate_logprobs=self.score_centering_top_k or 0,
             capture_routed_experts=self.routing_replay == "rollout",
+            capture_sampler_replay=self.sampler_replay_mode,
+            capture_sampler_replay_dir=self.sampler_replay_dir,
             stop_token_ids=stop_token_ids,
             reasoning_end_token_id=reasoning_end_token_id,
         )

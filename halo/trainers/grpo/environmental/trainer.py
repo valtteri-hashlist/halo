@@ -44,6 +44,7 @@ from halo.trainers.grpo.environmental.loss.causal_sdpg import CausalEnvSDPGMixin
 from halo.trainers.grpo.environmental.loss.centered_scoring import ScoreCenteringMixin
 from halo.trainers.grpo.environmental.loss.importance_sampling import ImportanceSamplingMixin
 from halo.trainers.grpo.environmental.loss.loss_forward_weights import LossForwardImportanceMixin
+from halo.trainers.grpo.environmental.loss.sampler_replaying import SamplerReplayMixin
 from halo.trainers.grpo.environmental.packed_rounds import PackedMicrobatchMixin
 from halo.trainers.grpo.environmental.reasoning import ReasoningBudgetMixin, reasoning_token_counts
 from halo.trainers.grpo.environmental.rollout_metrics import RolloutMetricsMixin
@@ -99,6 +100,7 @@ class DistributedAsyncEnvironmentalGRPOTrainer(
     RolloutMetricsMixin,
     TrajectoryTokenizeMixin,
     GenerationRoundMixin,
+    SamplerReplayMixin,
     LossForwardImportanceMixin,
     ScoreCenteringMixin,
     PhaseTimedMixin,
@@ -183,6 +185,7 @@ class DistributedAsyncEnvironmentalGRPOTrainer(
         self._resolve_length_ordered_rows()
         self._configure_packed_microbatches()
         self._configure_score_centering()
+        self._configure_sampler_replay()
         self._configure_loss_forward_weights()
 
     @classmethod

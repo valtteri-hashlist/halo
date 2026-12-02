@@ -68,6 +68,8 @@ class Message:
     candidates: CandidateLogprobs | None = None
     routing_mask: str | None = None
     routing_prompt_tokens: int | None = None
+    sampler_replay_key: str | None = None
+    sampler_replay_prompt_tokens: int | None = None
     prompt_token_ids: list[int] | None = None
     thinking_cap: int | None = None
     reasoning_tokens: int | None = None

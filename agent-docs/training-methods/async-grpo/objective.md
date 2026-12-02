@@ -92,6 +92,14 @@ A sampler that differs from the trainer (low-precision rollouts, a stale policy)
 - **Refused** at construction, and by the script before its server preflights: `rollout_backend: vllm`, `train_on_sampled_tokens: false`, a filtered sampler (`rollout_top_p < 1`, `rollout_top_k`, `rollout_min_p`, a `rollout_repetition_penalty` other than 1), `use_chunked_grpo_logprobs: false`, `loss_forward_importance_weights`, `balance_token_mass` and `isr_engine_reference`. At construction also `num_iterations > 1` or accumulation that straddles a generation round (TRL's PPO clip would replace the gradient), `beta != 0` and `importance_sampling_level` other than `token`. Online GRPO rolls out through vLLM only and offline GRPO has no sampler: neither has the knob.
 - **Advantage scale.** Group-std scaling composes, since the cancellation holds for any per-group detached scale; `scale_rewards: none` is the paper's setting. [MaxRL](#advantages) composes the same way: it changes only the detached per-trajectory advantage each token's centered term is multiplied by.
 
+## Sampler replay
+
+Sampler Replay ([arXiv:2611.41862](https://arxiv.org/abs/2611.41862)) records the vLLM sampler's intermediate forward states and STE-replays them during the trainer's loss forward (`x_out = x_pi + sg(x_mu - x_pi)`), aligning the trainer's backward pass with the sampler's computation. See [Configuration](../../reference/configuration-reference.md#asyncrolloutconfig) for `sampler_replay_mode`, `sampler_replay_atw_threshold`, and `sampler_replay_dir`.
+
+- **`final`** replays the post-final-norm hidden state into the output head (exact full-vocabulary score centering and exact LM-head gradient when the head is unquantized, compatible with `use_chunked_grpo_logprobs: true`).
+- **`layers_final`** replays every decoder layer input and the final-norm output across the backbone, preventing mismatch accumulation across depth.
+- **ATW (`sampler_replay_atw_threshold`).** Measures `d_t = max_i (1 - cos(h_mu, h_pi))` before each swap and scales the per-token policy gradient by `max(0, 1 - d_t / τ)`, logging `atw/*`.
+
 ## Advantages
 
 A trajectory's advantage is its total reward minus the mean over its group's valid members. `scale_rewards` picks the divisor:

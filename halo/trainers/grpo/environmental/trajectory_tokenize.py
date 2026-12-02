@@ -49,6 +49,8 @@ class TurnRow(NamedTuple):
     negative_only: bool = False
     candidates: CandidateLogprobs | None = None
     turn_msg_idx: int | None = None
+    sampler_replay_key: str | None = None
+    sampler_replay_prompt_tokens: int | None = None
 
 
 def single_trajectory_row(tokenized: tuple[torch.Tensor, torch.Tensor, torch.Tensor]) -> list[TurnRow]:
@@ -233,6 +235,8 @@ class TrajectoryTokenizeMixin:
             negative_only=message.untrainable,
             candidates=message.candidates,
             turn_msg_idx=turn_msg_idx,
+            sampler_replay_key=message.sampler_replay_key,
+            sampler_replay_prompt_tokens=message.sampler_replay_prompt_tokens,
         )
 
     def _tokenize_trajectory(self, result: RolloutResult) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:

@@ -55,6 +55,7 @@ from halo.trainers.grpo.objective.loss_inputs import (
     narrow_loss_masks,
     record_token_mass,
 )
+from halo.trainers.grpo.objective.sampler_replay import SAMPLER_REPLAY_ROW_KEY
 from halo.trainers.grpo.objective.score_centering import TOPK_IDS_KEY, TOPK_LOGPS_KEY
 from halo.trainers.grpo.rounds.microbatch_plan import MicrobatchPlan
 from halo.trainers.metrics.token_metrics import effective_loss_mask
@@ -240,6 +241,7 @@ class StepBatchMixin:
             )
             has_hindsight_tensor = torch.tensor(has_hindsight, device=device, dtype=torch.bool)
         rollout_routing = self._assemble_rollout_routing(rows, step, mode)
+        replay_round = self._assemble_sampler_replay_round(rows, mode)
         # Config- and mode-gated, so every rank agrees the bin count or none does.
         plan = (
             self._plan_round(step.attention_mask, num_dummy_rows)
@@ -319,6 +321,8 @@ class StepBatchMixin:
             rollout_routing = self._rollout_routing = scores.captured_routing
         if rollout_routing is not None:
             result[ROUTING_ROWS_KEY] = torch.arange(len(rollout_routing), device=device)
+        if replay_round is not None:
+            result[SAMPLER_REPLAY_ROW_KEY] = torch.arange(len(replay_round), device=device)
         return result if plan is None else self._lay_out_packed_round(result, plan)
 
     def _rows_for_step(

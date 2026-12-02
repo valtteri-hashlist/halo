@@ -18,6 +18,8 @@ _DERIVED = {
     "capture_token_ids": "train_on_sampled_tokens",
     "capture_candidate_logprobs": "score_centering_top_k",
     "capture_routed_experts": "routing_replay",
+    "capture_sampler_replay": "sampler_replay_mode",
+    "capture_sampler_replay_dir": "sampler_replay_dir",
     "stop_token_ids": "rollout_stop_tokens, resolved to ids by the trainer",
     "reasoning_end_token_id": "rollout_reasoning_end_token, resolved to an id by the caller that owns the tokenizer",
 }

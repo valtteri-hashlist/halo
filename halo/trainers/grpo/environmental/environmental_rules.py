@@ -316,6 +316,45 @@ def reject_unsupported_engine_reference(client_cls, async_config, is_correction:
         )
 
 
+def reject_unsupported_sampler_replay(
+    replay_config,
+    async_config,
+    args,
+    *,
+    misaligned_accumulation: bool,
+    is_correction: bool,
+    vllm_backend: str,
+) -> None:
+    """Refuse Sampler Replay configurations that break alignment or double-weight updates."""
+    reasons = []
+    if async_config.rollout_backend != vllm_backend:
+        reasons.append(f"rollout_backend={async_config.rollout_backend!r} (capture hooks target vLLM)")
+    if not async_config.train_on_sampled_tokens:
+        reasons.append("train_on_sampled_tokens=false (replay positions align with sampled token ids)")
+    if async_config.score_centering_top_k is not None:
+        reasons.append(
+            f"score_centering_top_k={async_config.score_centering_top_k} (Sampler Replay already replaces logits/head)"
+        )
+    if replay_config.replays_logits and async_config.use_chunked_grpo_logprobs:
+        reasons.append(
+            "use_chunked_grpo_logprobs=true with sampler_replay_mode='logits' (use sampler_replay_mode='final' "
+            "or 'layers_final' for chunked head, or set use_chunked_grpo_logprobs=false)"
+        )
+    if args.num_iterations > 1:
+        reasons.append(f"num_iterations={args.num_iterations} (PPO ratio clip would replace the replayed gradient)")
+    if misaligned_accumulation:
+        reasons.append("gradient_accumulation_steps straddling a generation round")
+    if args.importance_sampling_level != "token":
+        reasons.append(f"importance_sampling_level={args.importance_sampling_level!r} (ATW/replay operate per token)")
+    if replay_config.atw_threshold is not None and is_correction:
+        reasons.append(
+            "vllm_importance_sampling_correction=true alongside sampler_replay_atw_threshold (ATW replaces TIS; "
+            "set vllm_importance_sampling_correction=false)"
+        )
+    if reasons:
+        raise ValueError(f"sampler_replay_mode={replay_config.mode!r} is not supported with: {'; '.join(reasons)}.")
+
+
 def reject_unsupported_score_centering(async_config) -> None:
     """Score centering reads the candidates SGLang returns beside each sampled token as the plain sampler's full
     distribution, through the chunked head, and owns the token's importance weight."""
