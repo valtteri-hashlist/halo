@@ -12,6 +12,7 @@ import transformers.models.nemotron_h.modeling_nemotron_h as nemotron_modeling
 from halo.kernels.nemotron_fused import fused_group_rmsnorm_gated, fused_relu2
 from halo.models.families.nemotron_h import apply_nemotron_h_patches
 from tests.common.harness import gpu_test_main, record_check
+from tests.common.numerics import cos_sim, fro_rel_err, max_abs_rel_err
 
 
 def _eager_group_rmsnorm_gated(
@@ -71,16 +72,46 @@ def check_norm_gated_parity(
     y_ref.backward(dy)
     y_fused.backward(dy)
 
-    y_diff = (y_ref - y_fused).abs().max().item()
-    dx_diff = (x_ref.grad - x_fused.grad).abs().max().item()
-    assert y_diff <= 2e-2, f"y_diff={y_diff}"
-    assert dx_diff <= 3e-2, f"dx_diff={dx_diff}"
+    if seq_len == 0:
+        assert y_fused.shape == y_ref.shape and y_fused.numel() == 0
+        assert x_fused.grad.shape == x_ref.grad.shape and x_fused.grad.numel() == 0
+        if use_gate:
+            assert proj_fused.grad.shape == proj_ref.grad.shape and proj_fused.grad.numel() == 0
+        if weight_grad:
+            assert torch.equal(w_ref.grad, w_fused.grad)
+        return
+
+    assert fro_rel_err(y_fused, y_ref) <= 3e-3, f"y fro={fro_rel_err(y_fused, y_ref)}"
+    assert max_abs_rel_err(y_fused, y_ref) <= 1e-2, f"y rel={max_abs_rel_err(y_fused, y_ref)}"
+    assert cos_sim(y_fused, y_ref, label="y") >= 0.99999
+    assert fro_rel_err(x_fused.grad, x_ref.grad) <= 4e-3, f"dx fro={fro_rel_err(x_fused.grad, x_ref.grad)}"
+    assert cos_sim(x_fused.grad, x_ref.grad, label="dx") >= 0.99999
     if use_gate:
-        dg_diff = (proj_ref.grad - proj_fused.grad).abs().max().item()
-        assert dg_diff <= 3e-2, f"dg_diff={dg_diff}"
-    if weight_grad and seq_len > 0:
-        dw_diff = (w_ref.grad - w_fused.grad).abs().max().item()
-        assert dw_diff <= 1e-1 or torch.allclose(w_ref.grad, w_fused.grad, atol=5e-2, rtol=5e-3), f"dw_diff={dw_diff}"
+        assert fro_rel_err(proj_fused.grad, proj_ref.grad) <= 4e-3, (
+            f"dg fro={fro_rel_err(proj_fused.grad, proj_ref.grad)}"
+        )
+        assert cos_sim(proj_fused.grad, proj_ref.grad, label="dg") >= 0.99999
+    if weight_grad:
+        assert fro_rel_err(w_fused.grad, w_ref.grad) <= 3e-3, f"dw fro={fro_rel_err(w_fused.grad, w_ref.grad)}"
+
+
+def check_norm_gated_fp32_exact(device: torch.device) -> None:
+    torch.manual_seed(11)
+    x_ref = torch.randn(2, 129, 1024, device=device, dtype=torch.float32, requires_grad=True)
+    x_fused = x_ref.detach().clone().requires_grad_(True)
+    w_ref = torch.randn(1024, device=device, dtype=torch.float32, requires_grad=True)
+    w_fused = w_ref.detach().clone().requires_grad_(True)
+    g_ref = torch.randn(2, 129, 1024, device=device, dtype=torch.float32, requires_grad=True)
+    g_fused = g_ref.detach().clone().requires_grad_(True)
+    y_ref = _eager_group_rmsnorm_gated(x_ref, w_ref, g_ref, 512, 1e-5)
+    y_fused = fused_group_rmsnorm_gated(x_fused, w_fused, g_fused, 512, 1e-5)
+    dy = torch.randn_like(y_ref)
+    y_ref.backward(dy)
+    y_fused.backward(dy)
+    assert (y_ref - y_fused).abs().max().item() <= 1e-5
+    assert (x_ref.grad - x_fused.grad).abs().max().item() <= 2e-5
+    assert (g_ref.grad - g_fused.grad).abs().max().item() <= 2e-5
+    assert (w_ref.grad - w_fused.grad).abs().max().item() <= 5e-4
 
 
 def check_norm_gated_module_and_relu2_parity(device: torch.device) -> None:
@@ -180,6 +211,7 @@ def run(ctx):
         "norm_gated_empty",
         lambda: check_norm_gated_parity(device, batch=1, seq_len=0, use_gate=True, weight_grad=True),
     )
+    record_check(checks, "norm_gated_fp32_exact", lambda: check_norm_gated_fp32_exact(device))
     record_check(checks, "mlp_and_relu2_parity", lambda: check_norm_gated_module_and_relu2_parity(device))
     speedup_holder: dict[str, float] = {}
 
