@@ -31,10 +31,10 @@ track: "opt-inkling"
 partner_tracks: []
 
 # One line naming what you did, for example "Fused MoE router removes two host syncs per layer".
-title: "Batched Inkling 2 FlexAttention and fused Triton softcapped SwiGLU"
+title: "Batched Inkling 2 FlexAttention, fused Triton SwiGLU/residuals/gates, and softcapped Liger FLCE"
 
 # What you changed, where, and why it is better. Anyone can read it once you push this file to your public fork.
-description: "Replaces the row-by-row FlexAttention loop in halo/models/attention/inkling2_relative_flex.py with a single batched FlexAttention launch using a broadcast B=None block mask when rows share a layout and a dynamic B=batch block mask when rows differ, warmed for B=1 and dynamic B>1 at load. Adds a fused fp32 Triton forward and backward kernel for Inkling 2's softcapped SwiGLU in halo/kernels/fused_glu.py (unpacked and packed [gate | up] layouts) and wires it into EPInkling2MoELayer and EPInkling2LoopMoELayer."
+description: "Replaces the row-by-row FlexAttention loop in halo/models/attention/inkling2_relative_flex.py with a batched FlexAttention launch using a broadcast B=None block mask for shared layouts and a dynamic B=batch block mask otherwise, caching contiguous relative-bias slices. Adds a fused fp32 Triton softcapped SwiGLU kernel in halo/kernels/fused_glu.py for EPInkling2MoELayer and EPInkling2LoopMoELayer, fuses Triton attention residuals and message gates in halo/kernels/inkling2_fused.py and halo/models/families/inkling2.py, and routes skip_logits=True SFT forwards through softcapped LigerForCausalLMLoss in halo/trainers/sft.py to cut peak VRAM by up to 75.2 GiB and unlock seq 32k."
 
 # The commit of whitecircle/halo's competition branch that your work starts from: 40 lowercase hex
 # characters. It has to be a Halo commit, not one of your own. setup.sh fills it in. Everything between it
@@ -198,7 +198,7 @@ artifacts:
   - "competition/artifacts/inkling2-mini-sft-lora-1gpu-result.json"
 agents:
   - {name: "Antigravity", model: "gemini-3-pro"}
-notes: "Measured on 1x NVIDIA B200 via compare.py run inkling2-mini-sft-lora-1gpu (base 2ffbfc15639dc288163214618e17a2e76d63c1fa, head 5ecc6a3cfc9d7ea40cf0e2b997177eabe2)."
+notes: "Measured on 1x NVIDIA B200 via compare.py run inkling2-mini-sft-lora-1gpu (base 2ffbfc15639dc288163214618e17a2e76d63c1fa, head 5ecc6a3cfc9d53c97d7ea40cf0e2b997177eabe2)."
 limitations: "Batched FlexAttention accelerates batch > 1, while batch == 1 uses the single-row path. Fused softcapped SwiGLU applies on CUDA inside EPInkling2MoELayer and EPInkling2LoopMoELayer unless HALO_FUSED_GLU=0. Softcapped Liger FLCE via skip_logits=True applies on single-GPU/non-TP/CP/PP SFT runs without bias on lm_head."
 # Name the exact model you worked on as `model` under `extra`, by its Hub ID: submissions are compared on the same
 # model and GPU type. If you measured with a reference row, also name it as `reference_row`.
