@@ -470,7 +470,7 @@ def coordinated_pack(
     def _pack_table() -> pa.Table:
         if not len(dataset):  # inside the work, so a rank's empty shard raises on every rank
             raise ValueError(f"Cannot pack the {split} split: it has no rows.")
-        table = documents.data
+        table = documents.data if getattr(documents, "_indices", None) is None else documents.with_format("arrow")[:]
         starts = list(range(0, len(table), _PACK_BATCH_ROWS))
         workers = max(1, min(num_proc, len(starts)))
         if workers > 1 and len(starts) > 1:

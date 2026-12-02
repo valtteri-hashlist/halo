@@ -230,7 +230,7 @@ def _bake_labels(
     )
 
 
-_FAST_TEXT_CHUNK_ROWS = 64
+_FAST_TEXT_CHUNK_ROWS = 16
 
 
 def _encodings_to_arrow(
@@ -249,7 +249,7 @@ def _encodings_to_arrow(
         if truncate and len(ids) > cap:
             ids = ids[:cap]
         if add_eos:
-            ids = ids + [eos_id]
+            ids.append(eos_id)
         if ids:
             ids_batch.append(ids)
             lengths.append(len(ids))
@@ -317,7 +317,8 @@ def _tokenize_text_fast(
     )
 
     def _build_table() -> pa.Table:
-        texts = dataset.data.column(config.text_field).to_pylist()
+        src = dataset.data if getattr(dataset, "_indices", None) is None else dataset.with_format("arrow")[:]
+        texts = src.column(config.text_field).to_pylist()
         valid_texts = [t for t in texts if isinstance(t, str) and t]
         if not valid_texts:
             if original_len > 0:
@@ -329,8 +330,7 @@ def _tokenize_text_fast(
             return _encodings_to_arrow([], eos_id, add_eos, truncate, cap)
 
         chunks = [
-            valid_texts[i : i + _FAST_TEXT_CHUNK_ROWS]
-            for i in range(0, len(valid_texts), _FAST_TEXT_CHUNK_ROWS)
+            valid_texts[i : i + _FAST_TEXT_CHUNK_ROWS] for i in range(0, len(valid_texts), _FAST_TEXT_CHUNK_ROWS)
         ]
         # Rust tokenizers skips Rayon when TOKENIZERS_PARALLELISM=false (container default), so run a GIL-free
         # ThreadPoolExecutor over chunks; when Rayon is active, batch-encode in Rust then convert chunks to Arrow.
@@ -346,9 +346,7 @@ def _tokenize_text_fast(
         else:
             encodings = backend.encode_batch_fast(valid_texts, add_special_tokens=False)
             tables = [
-                _encodings_to_arrow(
-                    encodings[i : i + _FAST_TEXT_CHUNK_ROWS], eos_id, add_eos, truncate, cap
-                )
+                _encodings_to_arrow(encodings[i : i + _FAST_TEXT_CHUNK_ROWS], eos_id, add_eos, truncate, cap)
                 for i in range(0, len(encodings), _FAST_TEXT_CHUNK_ROWS)
             ]
         table = pa.concat_tables(tables)
