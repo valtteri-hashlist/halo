@@ -20,7 +20,7 @@ def main() -> None:
     env_script = _REPO_ROOT / "scripts" / "training" / "grpo" / "environmental.py"
     spec = importlib.util.spec_from_file_location("_halo_environmental_entry", env_script)
     if spec is None or spec.loader is None:
-        raise RuntimeError(f"Could not load Halo environmental training script from {env_script}")
+        raise RuntimeError("Could not load Halo environmental GRPO entry point (grpo.environmental)")
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     mod.with_distributed_teardown(mod.main)()
