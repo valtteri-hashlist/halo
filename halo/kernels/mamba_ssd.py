@@ -7,11 +7,18 @@ import triton
 import triton.language as tl
 
 
-@triton.jit(do_not_specialize=["seq_len", "n_chunks"])
+def _strided_or_contiguous(tensor: torch.Tensor, dtype: torch.dtype | None = None) -> torch.Tensor:
+    t = tensor if (dtype is None or tensor.dtype == dtype) else tensor.to(dtype)
+    return t if t.stride(-1) == 1 else t.contiguous()
+
+
+@triton.jit(do_not_specialize=["seq_len", "n_chunks", "stride_dt_b", "stride_dt_l", "stride_dt_h"])
 def _ssd_chunk_cumsum_fwd_kernel(
     dt_ptr,
     dt_bias_ptr,
+    a_ptr,
     dt_out_ptr,
+    da_cs_ptr,
     seq_len,
     n_chunks,
     stride_dt_b,
@@ -45,11 +52,17 @@ def _ssd_chunk_cumsum_fwd_kernel(
     dt_val = tl.minimum(tl.maximum(dt_val, DT_MIN), DT_MAX)
     dt_val = tl.where(mask, dt_val, 0.0)
 
+    a_val = tl.load(a_ptr + h).to(tl.float64)
+    da_cs = tl.cumsum(dt_val.to(tl.float64) * a_val, axis=0)
+
     out_off = b * stride_out_b + h * stride_out_h + c * stride_out_c + q * stride_out_q
-    tl.store(dt_out_ptr + out_off, dt_val, mask=mask)
+    tl.store(dt_out_ptr + out_off, dt_val)
+    tl.store(da_cs_ptr + out_off, da_cs)
 
 
-@triton.jit(do_not_specialize=["seq_len", "n_chunks", "heads_per_group", "head_dim", "state_size"])
+@triton.jit(
+    do_not_specialize=["seq_len", "n_chunks", "heads_per_group", "head_dim", "state_size", "stride_x_b", "stride_b_b"]
+)
 def _ssd_chunk_state_fwd_kernel(
     x_ptr,
     b_ptr,
@@ -224,7 +237,18 @@ def _ssd_state_passing_fwd_kernel(
         tl.store(final_states_ptr + b * stride_fin_b + h * stride_fin_h + offs_s * stride_fin_s, state, mask=mask_s)
 
 
-@triton.jit(do_not_specialize=["seq_len", "n_chunks", "heads_per_group", "head_dim", "state_size"])
+@triton.jit(
+    do_not_specialize=[
+        "seq_len",
+        "n_chunks",
+        "heads_per_group",
+        "head_dim",
+        "state_size",
+        "stride_x_b",
+        "stride_b_b",
+        "stride_c_b",
+    ]
+)
 def _ssd_chunk_scan_fwd_kernel(
     x_ptr,
     b_ptr,
@@ -384,7 +408,7 @@ def _ssd_chunk_scan_fwd_kernel(
     )
 
 
-@triton.jit(do_not_specialize=["seq_len", "n_chunks", "heads_per_group", "head_dim", "state_size"])
+@triton.jit(do_not_specialize=["seq_len", "n_chunks", "heads_per_group", "head_dim", "state_size", "stride_c_b"])
 def _ssd_bwd_dstates_in_kernel(
     dout_ptr,
     c_ptr,
@@ -577,7 +601,18 @@ def _ssd_state_passing_bwd_kernel(
         )
 
 
-@triton.jit(do_not_specialize=["seq_len", "n_chunks", "heads_per_group", "head_dim", "state_size"])
+@triton.jit(
+    do_not_specialize=[
+        "seq_len",
+        "n_chunks",
+        "heads_per_group",
+        "head_dim",
+        "state_size",
+        "stride_x_b",
+        "stride_b_b",
+        "stride_c_b",
+    ]
+)
 def _ssd_bwd_row_dc_dda_kernel(
     x_ptr,
     b_ptr,
@@ -746,7 +781,21 @@ def _ssd_bwd_row_dc_dda_kernel(
     tl.store(dda_row_ptr + cs_base + offs_m * stride_cs_q, dda_m, mask=mask_m)
 
 
-@triton.jit(do_not_specialize=["seq_len", "n_chunks", "heads_per_group", "head_dim", "state_size"])
+@triton.jit(
+    do_not_specialize=[
+        "seq_len",
+        "n_chunks",
+        "heads_per_group",
+        "head_dim",
+        "state_size",
+        "stride_x_b",
+        "stride_x_l",
+        "stride_b_b",
+        "stride_b_l",
+        "stride_c_b",
+        "stride_c_l",
+    ]
+)
 def _ssd_bwd_col_dx_db_ddt_kernel(
     x_ptr,
     b_ptr,
@@ -795,6 +844,10 @@ def _ssd_bwd_col_dx_db_ddt_kernel(
     stride_st_n,
     stride_seq_b,
     stride_seq_l,
+    stride_dx_b,
+    stride_dx_l,
+    stride_dx_h,
+    stride_dx_p,
     stride_dbh_b,
     stride_dbh_l,
     stride_dbh_h,
@@ -924,8 +977,8 @@ def _ssd_bwd_col_dx_db_ddt_kernel(
         )
 
     tl.store(
-        dx_ptr + b * stride_x_b + t_n[:, None] * stride_x_l + h * stride_x_h + offs_p[None, :] * stride_x_p,
-        dx_acc + dx_diag * dt_n[:, None],
+        dx_ptr + b * stride_dx_b + t_n[:, None] * stride_dx_l + h * stride_dx_h + offs_p[None, :] * stride_dx_p,
+        (dx_acc + dx_diag * dt_n[:, None]).to(dx_ptr.dtype.element_ty),
         mask=mask_n[:, None] & mask_p[None, :],
     )
     tl.store(
@@ -941,6 +994,157 @@ def _ssd_bwd_col_dx_db_ddt_kernel(
     tl.store(dda_cs_ptr + cs_base + offs_n * stride_cs_q, dda_prev + dda_col, mask=mask_n)
     tl.store(ddt_ptr + cs_base + offs_n * stride_cs_q, ddt_n, mask=mask_n)
     tl.store(d_da_st_ptr + cs_base + offs_n * stride_cs_q, tl.where(mask_n, dda_st_n, 0.0), mask=mask_n)
+
+
+@triton.jit(do_not_specialize=["seq_len", "n_chunks", "s_blocks", "stride_dt_b", "stride_dt_l", "stride_dt_h"])
+def _ssd_bwd_dt_da_epilogue_kernel(
+    dda_cs_ptr,
+    d_da_pass_ptr,
+    d_da_st_ptr,
+    ddt_cs_ptr,
+    dt_act_ptr,
+    dt_pre_ptr,
+    a_ptr,
+    bias_ptr,
+    ddt_out_ptr,
+    d_a_part_ptr,
+    d_bias_part_ptr,
+    seq_len,
+    n_chunks,
+    n_heads,
+    s_blocks,
+    stride_cs_b,
+    stride_cs_h,
+    stride_cs_c,
+    stride_cs_q,
+    stride_dt_b,
+    stride_dt_l,
+    stride_dt_h,
+    stride_ddt_b,
+    stride_ddt_l,
+    stride_ddt_h,
+    HAS_BIAS: tl.constexpr,
+    DT_SOFTPLUS: tl.constexpr,
+    DT_MIN: tl.constexpr,
+    DT_MAX: tl.constexpr,
+    CHUNK_SIZE: tl.constexpr,
+    BLOCK_S_RED: tl.constexpr,
+):
+    pid_bc = tl.program_id(0)
+    h = tl.program_id(1)
+    b = pid_bc // n_chunks
+    c = pid_bc % n_chunks
+
+    q_offs = tl.arange(0, CHUNK_SIZE)
+    t = c * CHUNK_SIZE + q_offs
+    mask = t < seq_len
+    cs_off = b * stride_cs_b + h * stride_cs_h + c * stride_cs_c + q_offs * stride_cs_q
+
+    s_offs = tl.arange(0, BLOCK_S_RED)
+    pass_base = (b * n_heads + h) * (n_chunks * s_blocks) + c * s_blocks
+    da_pass_sum = tl.sum(tl.load(d_da_pass_ptr + pass_base + s_offs, mask=s_offs < s_blocks, other=0.0), axis=0)
+    da_st_sum = tl.sum(tl.load(d_da_st_ptr + cs_off, mask=mask, other=0.0), axis=0)
+    last_q = tl.minimum(seq_len - c * CHUNK_SIZE, CHUNK_SIZE) - 1
+
+    dda = tl.load(dda_cs_ptr + cs_off, mask=mask, other=0.0) + tl.where(q_offs == last_q, da_pass_sum + da_st_sum, 0.0)
+    d_da = tl.cumsum(dda.to(tl.float64), axis=0, reverse=True).to(tl.float32)
+
+    dt_a = tl.load(dt_act_ptr + cs_off, mask=mask, other=0.0)
+    ddt_c = tl.load(ddt_cs_ptr + cs_off, mask=mask, other=0.0)
+    a_val = tl.load(a_ptr + h).to(tl.float32)
+    ddt_act = ddt_c + d_da * a_val
+    tl.store(d_a_part_ptr + pid_bc * n_heads + h, tl.sum(d_da * dt_a, axis=0))
+
+    dt_p = tl.load(dt_pre_ptr + b * stride_dt_b + t * stride_dt_l + h * stride_dt_h, mask=mask, other=0.0).to(
+        tl.float32
+    )
+    if HAS_BIAS:
+        dt_p = dt_p + tl.load(bias_ptr + h).to(tl.float32)
+    if DT_SOFTPLUS:
+        safe_dt = tl.where(dt_p > 20.0, 0.0, dt_p)
+        dt_p_act = tl.where(dt_p > 20.0, dt_p, tl.log(1.0 + tl.exp(safe_dt)))
+        sig = tl.sigmoid(dt_p)
+    else:
+        dt_p_act = dt_p
+        sig = 1.0
+
+    in_range = mask & (dt_p_act >= DT_MIN) & (dt_p_act <= DT_MAX)
+    ddt_p = tl.where(in_range, ddt_act * sig, 0.0)
+    tl.store(
+        ddt_out_ptr + b * stride_ddt_b + t * stride_ddt_l + h * stride_ddt_h,
+        ddt_p.to(ddt_out_ptr.dtype.element_ty),
+        mask=mask,
+    )
+    if HAS_BIAS:
+        tl.store(d_bias_part_ptr + pid_bc * n_heads + h, tl.sum(ddt_p, axis=0))
+
+
+@triton.jit(do_not_specialize=["n_items", "heads_per_group", "state_size"])
+def _ssd_bwd_reduce_bc_kernel(
+    db_heads_ptr,
+    dc_heads_ptr,
+    db_out_ptr,
+    dc_out_ptr,
+    n_items,
+    heads_per_group,
+    state_size,
+    BLOCK_G: tl.constexpr,
+    BLOCK_N: tl.constexpr,
+):
+    pid = tl.program_id(0).to(tl.int64)
+    if pid >= n_items:
+        return
+    offs_g = tl.arange(0, BLOCK_G)
+    offs_n = tl.arange(0, BLOCK_N)
+    mask = (offs_g[:, None] < heads_per_group) & (offs_n[None, :] < state_size)
+    in_off = pid * heads_per_group * state_size + offs_g[:, None] * state_size + offs_n[None, :]
+    db = tl.sum(tl.load(db_heads_ptr + in_off, mask=mask, other=0.0).to(tl.float32), axis=0)
+    dc = tl.sum(tl.load(dc_heads_ptr + in_off, mask=mask, other=0.0).to(tl.float32), axis=0)
+    out_off = pid * state_size + offs_n
+    out_mask = offs_n < state_size
+    tl.store(db_out_ptr + out_off, db.to(db_out_ptr.dtype.element_ty), mask=out_mask)
+    tl.store(dc_out_ptr + out_off, dc.to(dc_out_ptr.dtype.element_ty), mask=out_mask)
+
+
+@triton.jit(do_not_specialize=["seq_len", "n_chunks", "head_dim", "stride_x_b", "stride_x_l"])
+def _ssd_bwd_dd_kernel(
+    dout_ptr,
+    x_ptr,
+    dd_part_ptr,
+    seq_len,
+    n_chunks,
+    n_heads,
+    head_dim,
+    stride_do_b,
+    stride_do_l,
+    stride_do_h,
+    stride_do_p,
+    stride_x_b,
+    stride_x_l,
+    stride_x_h,
+    stride_x_p,
+    CHUNK_SIZE: tl.constexpr,
+    BLOCK_P: tl.constexpr,
+):
+    pid_bc = tl.program_id(0)
+    h = tl.program_id(1)
+    b = pid_bc // n_chunks
+    c = pid_bc % n_chunks
+    offs_q = tl.arange(0, CHUNK_SIZE)
+    offs_p = tl.arange(0, BLOCK_P)
+    t = c * CHUNK_SIZE + offs_q
+    mask = (t[:, None] < seq_len) & (offs_p[None, :] < head_dim)
+    do = tl.load(
+        dout_ptr + b * stride_do_b + t[:, None] * stride_do_l + h * stride_do_h + offs_p[None, :] * stride_do_p,
+        mask=mask,
+        other=0.0,
+    ).to(tl.float32)
+    x = tl.load(
+        x_ptr + b * stride_x_b + t[:, None] * stride_x_l + h * stride_x_h + offs_p[None, :] * stride_x_p,
+        mask=mask,
+        other=0.0,
+    ).to(tl.float32)
+    tl.store(dd_part_ptr + pid_bc * n_heads + h, tl.sum(do * x))
 
 
 def _pad_chunk_size(chunk_size: int) -> int:
@@ -975,21 +1179,26 @@ class _SSDChunkScanFunction(torch.autograd.Function):
             hidden_states.dtype if hidden_states.dtype in (torch.bfloat16, torch.float16) else torch.float32
         )
         input_precision = "ieee" if compute_dtype == torch.float32 else "tf32"
-        x_c = hidden_states.to(compute_dtype).contiguous()
-        b_c = B.to(compute_dtype).contiguous()
-        c_c = C.to(compute_dtype).contiguous()
-        dt_c = dt.contiguous()
+        x_c = _strided_or_contiguous(hidden_states, compute_dtype)
+        b_c = _strided_or_contiguous(B, compute_dtype)
+        c_c = _strided_or_contiguous(C, compute_dtype)
+        dt_c = _strided_or_contiguous(dt)
         a_f = A.float().contiguous()
         d_f = D.float().contiguous() if D is not None else None
         bias_f = dt_bias.float().contiguous() if dt_bias is not None else None
         seq_i = seq_idx.to(torch.int32).contiguous() if seq_idx is not None else None
 
-        dt_act = torch.zeros((batch, n_heads, n_chunks, chunk_size), device=hidden_states.device, dtype=torch.float32)
+        dt_act = torch.empty((batch, n_heads, n_chunks, chunk_size), device=hidden_states.device, dtype=torch.float32)
+        da_cumsum = torch.empty(
+            (batch, n_heads, n_chunks, chunk_size), device=hidden_states.device, dtype=torch.float64
+        )
 
         _ssd_chunk_cumsum_fwd_kernel[(batch * n_chunks, n_heads)](
             dt_c,
             bias_f if bias_f is not None else a_f,
+            a_f,
             dt_act,
+            da_cumsum,
             seq_len,
             n_chunks,
             dt_c.stride(0),
@@ -1006,7 +1215,6 @@ class _SSDChunkScanFunction(torch.autograd.Function):
             CHUNK_SIZE=chunk_size,
             num_warps=4,
         )
-        da_cumsum = torch.cumsum(dt_act.double() * a_f.double()[None, :, None, None], dim=-1)
 
         states_chunk = torch.empty(
             (batch, n_chunks, n_heads, head_dim, state_size), device=hidden_states.device, dtype=torch.float32
@@ -1192,7 +1400,7 @@ class _SSDChunkScanFunction(torch.autograd.Function):
     @staticmethod
     def backward(ctx, *grad_outputs):
         x_c, dt_c, a_f, b_c, c_c, dt_act, da_cumsum, states_in, d_f, bias_f, seq_i = ctx.saved_tensors
-        dout = grad_outputs[0].to(x_c.dtype).contiguous()
+        dout = _strided_or_contiguous(grad_outputs[0], x_c.dtype)
         d_final_states = (
             grad_outputs[1].float().contiguous() if ctx.return_final_states and grad_outputs[1] is not None else None
         )
@@ -1302,9 +1510,10 @@ class _SSDChunkScanFunction(torch.autograd.Function):
             num_warps=4,
         )
 
-        dx = torch.empty((batch, seq_len, n_heads, head_dim), device=x_c.device, dtype=torch.float32)
-        ddt_cs = torch.zeros_like(dt_act)
-        dda_cs = torch.zeros((batch, n_heads, n_chunks, chunk_size), device=x_c.device, dtype=torch.float32)
+        dt_x, dt_dt, dt_a, dt_b, dt_c_orig, dt_d, dt_bias_orig, dt_init = ctx.orig_dtypes
+        dx = torch.empty((batch, seq_len, n_heads, head_dim), device=x_c.device, dtype=dt_x)
+        ddt_cs = torch.empty_like(dt_act)
+        dda_cs = torch.empty((batch, n_heads, n_chunks, chunk_size), device=x_c.device, dtype=torch.float32)
         dc_heads = torch.empty((batch, seq_len, n_heads, state_size), device=x_c.device, dtype=x_c.dtype)
         db_heads = torch.empty((batch, seq_len, n_heads, state_size), device=x_c.device, dtype=x_c.dtype)
 
@@ -1314,7 +1523,7 @@ class _SSDChunkScanFunction(torch.autograd.Function):
         block_k_state = max(16, triton.next_power_of_2(state_size))
         m_tiles = triton.cdiv(chunk_size, block_m)
         n_tiles = triton.cdiv(chunk_size, block_n_q)
-        d_da_st = torch.zeros_like(dda_cs)
+        d_da_st = torch.empty_like(dda_cs)
 
         _ssd_bwd_row_dc_dda_kernel[(batch * n_chunks * n_heads, m_tiles)](
             x_c,
@@ -1422,6 +1631,10 @@ class _SSDChunkScanFunction(torch.autograd.Function):
             d_states_chunk.stride(4),
             seq_i.stride(0) if seq_i is not None else 0,
             seq_i.stride(1) if seq_i is not None else 0,
+            dx.stride(0),
+            dx.stride(1),
+            dx.stride(2),
+            dx.stride(3),
             db_heads.stride(0),
             db_heads.stride(1),
             db_heads.stride(2),
@@ -1441,40 +1654,102 @@ class _SSDChunkScanFunction(torch.autograd.Function):
             num_warps=4,
         )
 
-        # Add state-passing + chunk-state d_da_last to the last valid token of each chunk, then reverse-cumsum within each chunk.
-        d_da_last_total = d_da_pass.sum(dim=-1) + d_da_st.sum(dim=-1)  # [B, H, C]
-        last_qs = torch.full((n_chunks,), chunk_size - 1, device=x_c.device, dtype=torch.long)
-        last_qs[-1] = (seq_len - 1) % chunk_size
-        dda_cs[:, :, torch.arange(n_chunks, device=x_c.device), last_qs] += d_da_last_total
-        d_da = torch.flip(torch.cumsum(torch.flip(dda_cs.double(), dims=(-1,)), dim=-1), dims=(-1,)).float()
-
-        ddt_act = ddt_cs + d_da * a_f[None, :, None, None]
-        d_a = (d_da * dt_act).sum(dim=(0, 2, 3))
-
-        ddt_flat = ddt_act.permute(0, 2, 3, 1).reshape(batch, n_chunks * chunk_size, n_heads)[:, :seq_len]
-        dt_pre = dt_c.float() + (bias_f[None, None, :] if bias_f is not None else 0.0)
-        dt_pre_act = torch.nn.functional.softplus(dt_pre) if ctx.dt_softplus else dt_pre
         lo, hi = ctx.dt_limit
-        in_range = (dt_pre_act >= lo) & (dt_pre_act <= hi)
-        ddt_pre = torch.where(in_range, ddt_flat, 0.0)
-        if ctx.dt_softplus:
-            ddt_pre = ddt_pre * torch.sigmoid(dt_pre)
+        ddt_pre = torch.empty((batch, seq_len, n_heads), device=x_c.device, dtype=dt_dt)
+        d_a_part = torch.empty((batch * n_chunks, n_heads), device=x_c.device, dtype=torch.float32)
+        d_bias_part = (
+            torch.empty((batch * n_chunks, n_heads), device=x_c.device, dtype=torch.float32)
+            if bias_f is not None
+            else d_a_part
+        )
+        _ssd_bwd_dt_da_epilogue_kernel[(batch * n_chunks, n_heads)](
+            dda_cs,
+            d_da_pass,
+            d_da_st,
+            ddt_cs,
+            dt_act,
+            dt_c,
+            a_f,
+            bias_f if bias_f is not None else a_f,
+            ddt_pre,
+            d_a_part,
+            d_bias_part,
+            seq_len,
+            n_chunks,
+            n_heads,
+            s_blocks,
+            dda_cs.stride(0),
+            dda_cs.stride(1),
+            dda_cs.stride(2),
+            dda_cs.stride(3),
+            dt_c.stride(0),
+            dt_c.stride(1),
+            dt_c.stride(2),
+            ddt_pre.stride(0),
+            ddt_pre.stride(1),
+            ddt_pre.stride(2),
+            HAS_BIAS=bias_f is not None,
+            DT_SOFTPLUS=ctx.dt_softplus,
+            DT_MIN=float(lo),
+            DT_MAX=float(hi),
+            CHUNK_SIZE=chunk_size,
+            BLOCK_S_RED=max(1, triton.next_power_of_2(s_blocks)),
+            num_warps=4,
+        )
+        d_a = d_a_part.sum(dim=0).to(dt_a)
+        d_bias = d_bias_part.sum(dim=0).to(dt_bias_orig) if bias_f is not None else None
 
-        d_bias = ddt_pre.sum(dim=(0, 1)) if bias_f is not None else None
-        d_d = (dout.float() * x_c.float()).sum(dim=(0, 1, 3)) if d_f is not None else None
-        d_b = db_heads.float().view(batch, seq_len, n_groups, heads_per_group, state_size).sum(dim=3)
-        d_c = dc_heads.float().view(batch, seq_len, n_groups, heads_per_group, state_size).sum(dim=3)
+        if d_f is not None:
+            d_d_part = torch.empty((batch * n_chunks, n_heads), device=x_c.device, dtype=torch.float32)
+            _ssd_bwd_dd_kernel[(batch * n_chunks, n_heads)](
+                dout,
+                x_c,
+                d_d_part,
+                seq_len,
+                n_chunks,
+                n_heads,
+                head_dim,
+                dout.stride(0),
+                dout.stride(1),
+                dout.stride(2),
+                dout.stride(3),
+                x_c.stride(0),
+                x_c.stride(1),
+                x_c.stride(2),
+                x_c.stride(3),
+                CHUNK_SIZE=chunk_size,
+                BLOCK_P=block_p_full,
+                num_warps=4,
+            )
+            d_d = d_d_part.sum(dim=0).to(dt_d)
+        else:
+            d_d = None
 
-        dt_x, dt_dt, dt_a, dt_b, dt_c_orig, dt_d, dt_bias_orig, dt_init = ctx.orig_dtypes
+        d_b = torch.empty((batch, seq_len, n_groups, state_size), device=x_c.device, dtype=dt_b)
+        d_c = torch.empty((batch, seq_len, n_groups, state_size), device=x_c.device, dtype=dt_c_orig)
+        n_bc_items = batch * seq_len * n_groups
+        _ssd_bwd_reduce_bc_kernel[(n_bc_items,)](
+            db_heads,
+            dc_heads,
+            d_b,
+            d_c,
+            n_bc_items,
+            heads_per_group,
+            state_size,
+            BLOCK_G=max(2, triton.next_power_of_2(heads_per_group)),
+            BLOCK_N=block_k_state,
+            num_warps=4,
+        )
+
         return (
-            dx.to(dt_x),
-            ddt_pre.to(dt_dt),
-            d_a.to(dt_a),
-            d_b.to(dt_b),
-            d_c.to(dt_c_orig),
+            dx,
+            ddt_pre,
+            d_a,
+            d_b,
+            d_c,
             None,
-            d_d.to(dt_d) if d_d is not None else None,
-            d_bias.to(dt_bias_orig) if d_bias is not None else None,
+            d_d,
+            d_bias,
             d_init_states.to(dt_init) if ctx.has_init else None,
             None,
             None,
