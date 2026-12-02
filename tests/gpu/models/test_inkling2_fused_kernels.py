@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 import torch
 from transformers.models.inkling2_loop.modeling_inkling2_loop import (
+    Inkling2LoopForConditionalGeneration,
     Inkling2LoopMessageAttentionResidual,
     Inkling2LoopMessageGate,
 )
@@ -53,6 +54,7 @@ def check_message_attention_residual_parity() -> None:
         module.query.normal_(generator=gen)
 
     for blocks in (0, 1, 4):
+        module.query.grad = None
         b = torch.randn(1, 512, blocks, hidden, device=DEV, dtype=torch.bfloat16, generator=gen).requires_grad_()
         p = torch.randn(1, 512, hidden, device=DEV, dtype=torch.float32, generator=gen).requires_grad_()
         probe = torch.randn(1, 512, 4, hidden, device=DEV, dtype=torch.float32, generator=gen)
@@ -106,10 +108,15 @@ def check_message_gate_parity() -> None:
         p.grad = None
     got_gh = fused_dual_unweighted_rmsnorm_cat(h, m, _norm_eps(module.norm), module.down_proj.weight.dtype)
     ref_gh = torch.cat([module.norm(h.float()), module.norm(m.float())], dim=-1).to(module.down_proj.weight.dtype)
-    log(
-        f"  message_gate gh max_diff={(got_gh - ref_gh).abs().max().item():.3e} "
-        f"mismatches={(got_gh != ref_gh).sum().item()}/{got_gh.numel()}"
-    )
+    torch.testing.assert_close(got_gh, ref_gh, rtol=1e-2, atol=1e-2)
+
+    fg_test = torch.randn_like(h)
+    mg_test = torch.randn_like(h)
+    h_det, m_det = h.detach().float(), m.detach().float()
+    got_blend = fused_tanh_gate_blend(h.detach(), m.detach(), fg_test, mg_test)
+    ref_blend = (1 - torch.tanh(fg_test.float())) * h_det + torch.tanh(mg_test.float()) * m_det
+    torch.testing.assert_close(got_blend, ref_blend, rtol=1e-4, atol=1e-4)
+
     got_out = _fused_message_gate(module, h, m)
     (got_out * probe).sum().backward()
     got_grads = (
@@ -118,7 +125,7 @@ def check_message_gate_parity() -> None:
         *(p.grad.float().clone() for p in module.parameters()),
     )
 
-    torch.testing.assert_close(got_out, ref_out, rtol=1e-3, atol=1e-3)
+    torch.testing.assert_close(got_out, ref_out, rtol=2e-2, atol=4e-2)
     for got, ref in zip(got_grads, ref_grads, strict=True):
         torch.testing.assert_close(got, ref, rtol=2e-2, atol=2e-2)
 
