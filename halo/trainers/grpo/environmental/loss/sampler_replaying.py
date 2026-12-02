@@ -101,6 +101,7 @@ def _plan_chunk_rows(
     row_ids: Sequence[int],
     spans: list[tuple[int, int]],
     *,
+    n_comps: Sequence[int] | None = None,
     mode: str,
     packed: bool,
     dense: bool,
@@ -119,15 +120,21 @@ def _plan_chunk_rows(
     replays_final = mode in ("final", "layers_final")
     replays_logits = mode == "logits"
 
+    n_comps_seq = [None] * len(row_ids) if n_comps is None else list(n_comps)
     packed_offset = 0
-    for local_b, (row_id, (lo, hi)) in enumerate(zip(row_ids, spans, strict=True)):
+    for local_b, (row_id, (lo, hi), n_comp) in enumerate(zip(row_ids, spans, n_comps_seq, strict=True)):
         span_len = hi - lo
         rec = round_data.record(int(row_id))
-        if rec is None or rec.completion_len <= 0:
+        # Dropped rows (zeroed completion_mask -> n_comp == 0) attend prompt only and carry zero loss.
+        if rec is None or rec.completion_len <= 0 or (n_comp is not None and n_comp == 0):
             if packed:
                 packed_offset += span_len
             continue
         p_len, c_len = rec.prompt_len, rec.completion_len
+        if n_comp is not None and n_comp != c_len:
+            raise ValueError(
+                f"Sampler replay row {row_id} expects completion_len={c_len}, but batch carries {n_comp} attended completion tokens."
+            )
         seq_base = packed_offset if packed else (0 if dense else lo)
         b_idx = 0 if packed else local_b
         if p_len + c_len > span_len:
@@ -270,19 +277,26 @@ class SamplerReplayInjector:
         spans: list[tuple[int, int]],
         completion_shape: tuple[int, int],
         *,
+        n_comps: Sequence[int] | None = None,
         packed: bool,
         dense: bool,
         batch_chunk_size: int,
         device: torch.device,
     ) -> None:
         """Arm replay for one microbatch; stays armed through backward recomputation until :meth:`disarm`."""
+        n_comps_list = [None] * len(row_ids) if n_comps is None else list(n_comps)
         if packed:
-            groups = [(row_ids, spans, 0)]
+            groups = [(row_ids, spans, n_comps_list, 0)]
         elif dense:
-            groups = [([row_ids[i]], [spans[i]], i) for i in range(len(row_ids))]
+            groups = [([row_ids[i]], [spans[i]], [n_comps_list[i]], i) for i in range(len(row_ids))]
         else:
             groups = [
-                (row_ids[start : start + batch_chunk_size], spans[start : start + batch_chunk_size], start)
+                (
+                    row_ids[start : start + batch_chunk_size],
+                    spans[start : start + batch_chunk_size],
+                    n_comps_list[start : start + batch_chunk_size],
+                    start,
+                )
                 for start in range(0, len(row_ids), batch_chunk_size)
             ]
 
@@ -291,6 +305,7 @@ class SamplerReplayInjector:
                 round_data,
                 g_rows,
                 g_spans,
+                n_comps=g_ncomps,
                 mode=self._config.mode,
                 packed=packed,
                 dense=dense,
@@ -299,9 +314,9 @@ class SamplerReplayInjector:
                 vocab_size=self._vocab_size,
                 device=device,
             )
-            for g_rows, g_spans, _ in groups
+            for g_rows, g_spans, g_ncomps, _ in groups
         ]
-        self._group_row_offsets = [offset for _, _, offset in groups]
+        self._group_row_offsets = [offset for _, _, _, offset in groups]
         self._layer_cursors = [0] * (self._num_layers + 1)
         self._norm_pre_cursor = 0
         self._norm_post_cursor = 0
@@ -326,6 +341,7 @@ class SamplerReplayInjector:
         spans: list[tuple[int, int]],
         completion_shape: tuple[int, int],
         *,
+        n_comps: Sequence[int] | None = None,
         packed: bool,
         dense: bool,
         batch_chunk_size: int,
@@ -337,6 +353,7 @@ class SamplerReplayInjector:
             row_ids,
             spans,
             completion_shape,
+            n_comps=n_comps,
             packed=packed,
             dense=dense,
             batch_chunk_size=batch_chunk_size,
@@ -602,7 +619,7 @@ class SamplerReplayMixin:
             )
         attended = torch.cat([batch["prompt_mask"], batch["completion_mask"]], dim=1)
         stashed = batch.get(ROW_SPANS_KEY)
-        spans = host_row_spans(stashed)[0] if stashed is not None else dense_row_spans(attended, logits_to_keep)[0]
+        spans, n_comps = host_row_spans(stashed) if stashed is not None else dense_row_spans(attended, logits_to_keep)
         dense = getattr(self, "_trains_rows_densely", False)
         packed = getattr(self, "_packs_microbatches", False)
         batch_chunk_size = self._scoring_batch_size()
@@ -612,6 +629,7 @@ class SamplerReplayMixin:
             row_ids_tensor.tolist(),
             spans,
             tuple(batch["completion_ids"].shape),
+            n_comps=n_comps,
             packed=packed,
             dense=dense,
             batch_chunk_size=batch_chunk_size,

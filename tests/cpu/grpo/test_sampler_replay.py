@@ -656,6 +656,60 @@ def test_gradient_checkpointing_does_not_corrupt_atw_or_recompute(use_reentrant:
     injector.remove_hooks()
 
 
+def test_dropped_rows_skip_replay():
+    """Rows whose completion_mask was zeroed by narrow_loss_masks attend prompt only (n_comp == 0) and skip replay."""
+    trainer = _tiny_causal_lm(num_layers=2, hidden_size=16, intermediate_size=32, seed=11)
+    trainer.train()
+    sampler = _clone_perturbed(trainer, noise_scale=0.1, seed=17)
+
+    p_len, c_len = 5, 3
+    gen = torch.Generator().manual_seed(13)
+    input_ids = torch.randint(1, VOCAB, (2, p_len + c_len), generator=gen)
+    attention_mask = torch.ones_like(input_ids)
+
+    layer_inputs, h_final, _ = _capture_sampler_traces(sampler, input_ids, attention_mask)
+    recs = [
+        ReplayTurnRecord(
+            prompt_len=p_len,
+            completion_len=c_len,
+            layers=torch.stack([t[r, : p_len + c_len - 1] for t in layer_inputs], dim=1),
+            final=h_final[r, p_len - 1 : p_len - 1 + c_len],
+        )
+        for r in range(2)
+    ]
+
+    round_data = SamplerReplayRound(recs)
+    injector = SamplerReplayInjector(trainer, SamplerReplayConfig(mode="layers_final", atw_threshold=0.25))
+    # Row 0 dropped -> attended span covers prompt only [0, p_len), n_comp == 0; row 1 active -> [0, p_len + c_len).
+    spans = [(0, p_len), (0, p_len + c_len)]
+    n_comps = [0, c_len]
+    with injector.replaying(
+        round_data,
+        [0, 1],
+        spans,
+        (2, c_len),
+        n_comps=n_comps,
+        packed=False,
+        dense=True,
+        batch_chunk_size=1,
+        device=input_ids.device,
+    ):
+        trainer(
+            input_ids=input_ids[0:1, :p_len], attention_mask=torch.ones(1, p_len, dtype=torch.long), use_cache=False
+        )
+        logits_1 = trainer(
+            input_ids=input_ids[1:2], attention_mask=torch.ones(1, p_len + c_len, dtype=torch.long), use_cache=False
+        ).logits[:, p_len - 1 : -1]
+        atw = injector.drain_atw(0.25)
+        assert atw is not None
+        assert torch.all(atw.distance[0] == 0.0) and torch.all(atw.weight[0] == 1.0)
+        assert (atw.distance[1] > 0.0).any()
+        logps_1 = F.log_softmax(logits_1, dim=-1).gather(-1, input_ids[1:2, p_len:].unsqueeze(-1)).squeeze(-1)
+        loss = -(atw.weight[1] * logps_1.squeeze(0)).sum()
+        loss.backward()
+    injector.remove_hooks()
+
+
 def test_countdown_verifier_and_environment():
     assert verify_countdown_response("<answer>(25 - 5) * 4 + 1</answer>", [25, 5, 4, 1], 81)
     assert verify_countdown_response("Reasoning... <answer>(10 + 5) * 2 = 30</answer>", [10, 5, 2], 30)
