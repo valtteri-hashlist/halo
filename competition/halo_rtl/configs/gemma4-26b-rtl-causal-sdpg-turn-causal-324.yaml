@@ -41,7 +41,7 @@ environment_kwargs:
 rewards:
   - source: environment
 
-# --- Dataset (204 audited clean-room hard synthetic RTL tasks across 8 disjoint families) ---
+# --- Dataset (324 audited clean-room hard synthetic RTL tasks across 13 disjoint families) ---
 dataset:
 - /mnt/halo/rl_datasets/train_clean_v3_324.jsonl
 prompt_field: prompt
