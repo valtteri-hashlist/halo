@@ -1,0 +1,50 @@
+{
+  "discovery": "Epistemic Hindsight Paradox and Control-Token KL Collapse in Multi-Turn Self-Distillation",
+  "cross_architecture_token_kl_audit": {
+    "gpt_oss_20b_arm2_v2": {
+      "source": "arm2_v2_token_kl.jsonl",
+      "config": "sdpg_feedback_source=env_feedback, sdpg_gate_mode=zero_or_failed, sdpg_beta_base=0.15 (zero gold code)",
+      "total_tokens": 2144256,
+      "all_tokens_mean_kl": 0.00694,
+      "tool_tokens_mean_kl": {
+        "functions.write_rtl": {"n": 463, "mean_kl": 0.00172, "max_kl": 0.375},
+        "functions.run_lint": {"n": 132, "mean_kl": 0.01373, "max_kl": 0.659, "ratio_vs_write_rtl": 7.98},
+        "functions.run_sim": {"n": 102, "mean_kl": 0.03338, "max_kl": 3.190, "ratio_vs_write_rtl": 19.41}
+      },
+      "control_tokens_mean_kl": {
+        "analysis": {"n": 338, "mean_kl": 0.48255, "max_kl": 7.250, "ratio_vs_baseline": 69.53},
+        "<|end|>": {"n": 357, "mean_kl": 0.24614, "max_kl": 15.972, "ratio_vs_baseline": 35.47}
+      },
+      "eval_ckpt20_impact": {
+        "fixed_eval_pass_at_1": 0.2944,
+        "ood_family_pass_at_1": 0.0741,
+        "zero_tool_rate": 0.5526,
+        "pass_given_tool_called": 0.5098,
+        "base_pass_given_tool_called": 0.4552,
+        "arm1_ckpt40_pass_given_tool_called": 0.5117,
+        "general_nonregression_overall": 0.975,
+        "general_nonregression_tool_use": 1.0
+      }
+    },
+    "gemma_4_26b_v2": {
+      "source": "gemma4_v2_token_kl.jsonl",
+      "config": "sdpg_feedback_source=env_feedback, sdpg_gate_mode=zero_or_failed, sdpg_beta_base=0.15 (zero gold code)",
+      "total_tokens": 1732608,
+      "all_tokens_mean_kl": 0.00393,
+      "tool_tokens_mean_kl": {
+        "write_rtl": {"n": 492, "mean_kl": 0.02161, "max_kl": 5.881},
+        "run_synth": {"n": 45, "mean_kl": 0.06382, "max_kl": 1.293, "ratio_vs_baseline": 16.24},
+        "run_sim": {"n": 162, "mean_kl": 0.07420, "max_kl": 5.254, "ratio_vs_baseline": 18.88},
+        "run_lint": {"n": 69, "mean_kl": 0.15422, "max_kl": 4.256, "ratio_vs_baseline": 39.24}
+      },
+      "control_tokens_mean_kl": {
+        "<channel|>": {"n": 189, "mean_kl": 0.04485, "max_kl": 1.092, "ratio_vs_baseline": 11.41},
+        "<|tool_call>": {"n": 183, "mean_kl": 0.01447, "max_kl": 0.552, "ratio_vs_baseline": 3.68}
+      }
+    }
+  },
+  "mechanistic_fix": {
+    "action_class_causal_masking": "sdpg_exclude_tools: ['run_lint', 'run_sim', 'run_synth', 'read_rtl', 'read_spec', 'submit_rtl'] sets opd_loss_mask=0 on pure epistemic/verification turns while retaining dense hindsight credit on write_rtl synthesis turns.",
+    "control_token_masking": "sdpg_mask_control_tokens: true zeros opd_loss_mask on special chat-template control tokens (<|end|>, <|channel|>, <channel|>, <|tool_call>) and the 3-token opening channel header (<|channel|>analysis<|message|>)."
+  }
+}

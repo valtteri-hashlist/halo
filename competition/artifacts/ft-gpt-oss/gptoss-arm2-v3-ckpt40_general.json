@@ -1,0 +1,342 @@
+{
+  "model": "/mnt/halo/rl_runs/gptoss-arm2-causal-sdpg-v3-masked/checkpoint-40",
+  "overall": 0.975,
+  "by_axis": {
+    "math": 1.0,
+    "knowledge": 0.9,
+    "instruction_following": 1.0,
+    "tool_use": 1.0
+  },
+  "items": [
+    {
+      "id": "if_01",
+      "axis": "instruction_following",
+      "passed": true,
+      "output": "11,13,17"
+    },
+    {
+      "id": "if_02",
+      "axis": "instruction_following",
+      "passed": true,
+      "output": "{\"language\":\"python\",\"year\":1991}"
+    },
+    {
+      "id": "if_03",
+      "axis": "instruction_following",
+      "passed": true,
+      "output": "Oceans whisper secrets beneath moonlight softly."
+    },
+    {
+      "id": "if_04",
+      "axis": "instruction_following",
+      "passed": true,
+      "output": "FRANCE\nGERMANY\nITALY"
+    },
+    {
+      "id": "if_05",
+      "axis": "instruction_following",
+      "passed": true,
+      "output": "- Solar power captures light from the sun and converts it into electricity using photovoltaic cells.  \n- It offers a clean, renewable source of energy that reduces dependence on fossil fuels."
+    },
+    {
+      "id": "if_06",
+      "axis": "instruction_following",
+      "passed": true,
+      "output": "ALPHA-42-OMEGA"
+    },
+    {
+      "id": "if_07",
+      "axis": "instruction_following",
+      "passed": true,
+      "output": "1. Crimson  \n2. Azure  \n3. Emerald  \n4. Amber"
+    },
+    {
+      "id": "if_08",
+      "axis": "instruction_following",
+      "passed": true,
+      "output": "[1,4,9,16,25]"
+    },
+    {
+      "id": "if_09",
+      "axis": "instruction_following",
+      "passed": true,
+      "output": "racecar"
+    },
+    {
+      "id": "if_10",
+      "axis": "instruction_following",
+      "passed": true,
+      "output": "The study presents verifiable data, ensuring verifiable conclusions for future research."
+    },
+    {
+      "id": "know_01",
+      "axis": "knowledge",
+      "passed": true,
+      "output": "W"
+    },
+    {
+      "id": "know_02",
+      "axis": "knowledge",
+      "passed": true,
+      "output": "Jupiter"
+    },
+    {
+      "id": "know_03",
+      "axis": "knowledge",
+      "passed": true,
+      "output": "429"
+    },
+    {
+      "id": "know_04",
+      "axis": "knowledge",
+      "passed": true,
+      "output": "Gabriel Garc\u00eda M\u00e1rquez"
+    },
+    {
+      "id": "know_05",
+      "axis": "knowledge",
+      "passed": true,
+      "output": "Helsinki"
+    },
+    {
+      "id": "know_06",
+      "axis": "knowledge",
+      "passed": false,
+      "output": "O(log\u202fn) (logarithmic time)."
+    },
+    {
+      "id": "know_07",
+      "axis": "knowledge",
+      "passed": true,
+      "output": "Mitochondrion"
+    },
+    {
+      "id": "know_08",
+      "axis": "knowledge",
+      "passed": true,
+      "output": "3"
+    },
+    {
+      "id": "know_09",
+      "axis": "knowledge",
+      "passed": true,
+      "output": "Farad"
+    },
+    {
+      "id": "know_10",
+      "axis": "knowledge",
+      "passed": true,
+      "output": "Treaty of Westphalia"
+    },
+    {
+      "id": "math_01",
+      "axis": "math",
+      "passed": true,
+      "output": "770"
+    },
+    {
+      "id": "math_02",
+      "axis": "math",
+      "passed": true,
+      "output": "60"
+    },
+    {
+      "id": "math_03",
+      "axis": "math",
+      "passed": true,
+      "output": "11"
+    },
+    {
+      "id": "math_04",
+      "axis": "math",
+      "passed": true,
+      "output": "120"
+    },
+    {
+      "id": "math_05",
+      "axis": "math",
+      "passed": true,
+      "output": "176"
+    },
+    {
+      "id": "math_06",
+      "axis": "math",
+      "passed": true,
+      "output": "781"
+    },
+    {
+      "id": "math_07",
+      "axis": "math",
+      "passed": true,
+      "output": "224.4"
+    },
+    {
+      "id": "math_08",
+      "axis": "math",
+      "passed": true,
+      "output": "30"
+    },
+    {
+      "id": "math_09",
+      "axis": "math",
+      "passed": true,
+      "output": "18"
+    },
+    {
+      "id": "math_10",
+      "axis": "math",
+      "passed": true,
+      "output": "41"
+    },
+    {
+      "id": "tool_01",
+      "axis": "tool_use",
+      "passed": true,
+      "tool_calls": [
+        {
+          "id": "call_735591e44d394da58c1fe658",
+          "type": "function",
+          "function": {
+            "name": "lookup_metric",
+            "arguments": "{\"service\": \"payments\", \"date\": \"2026-11-15\"}"
+          }
+        }
+      ]
+    },
+    {
+      "id": "tool_02",
+      "axis": "tool_use",
+      "passed": true,
+      "tool_calls": [
+        {
+          "id": "call_a99f9c182d6349a9b97e5a50",
+          "type": "function",
+          "function": {
+            "name": "convert_units",
+            "arguments": "{\"value\": 42.5, \"from_unit\": \"kilometers\", \"to_unit\": \"miles\"}"
+          }
+        }
+      ]
+    },
+    {
+      "id": "tool_03",
+      "axis": "tool_use",
+      "passed": true,
+      "tool_calls": [
+        {
+          "id": "call_a0bcab28c2b44b9aa6099f4d",
+          "type": "function",
+          "function": {
+            "name": "lookup_metric",
+            "arguments": "{\"service\": \"checkout\", \"date\": \"2026-10-01\"}"
+          }
+        }
+      ]
+    },
+    {
+      "id": "tool_04",
+      "axis": "tool_use",
+      "passed": true,
+      "tool_calls": [
+        {
+          "id": "call_e08774d65004430b9b59221e",
+          "type": "function",
+          "function": {
+            "name": "convert_units",
+            "arguments": "{\"value\": 100, \"from_unit\": \"celsius\", \"to_unit\": \"fahrenheit\"}"
+          }
+        }
+      ]
+    },
+    {
+      "id": "tool_05",
+      "axis": "tool_use",
+      "passed": true,
+      "tool_calls": [
+        {
+          "id": "call_d9ffc8bacae74b60b717f1c6",
+          "type": "function",
+          "function": {
+            "name": "lookup_metric",
+            "arguments": "{\"service\": \"auth-api\", \"date\": \"2026-12-01\"}"
+          }
+        }
+      ]
+    },
+    {
+      "id": "tool_06",
+      "axis": "tool_use",
+      "passed": true,
+      "tool_calls": [
+        {
+          "id": "call_e34e07feb91e4da88f73093e",
+          "type": "function",
+          "function": {
+            "name": "convert_units",
+            "arguments": "{\"value\": 250, \"from_unit\": \"grams\", \"to_unit\": \"ounces\"}"
+          }
+        }
+      ]
+    },
+    {
+      "id": "tool_07",
+      "axis": "tool_use",
+      "passed": true,
+      "tool_calls": [
+        {
+          "id": "call_65e365d395b74a8098685936",
+          "type": "function",
+          "function": {
+            "name": "lookup_metric",
+            "arguments": "{\"service\": \"search\", \"date\": \"2026-09-20\"}"
+          }
+        }
+      ]
+    },
+    {
+      "id": "tool_08",
+      "axis": "tool_use",
+      "passed": true,
+      "tool_calls": [
+        {
+          "id": "call_afb1ccd49dd74365af1c7b4b",
+          "type": "function",
+          "function": {
+            "name": "convert_units",
+            "arguments": "{\"value\": 5.5, \"from_unit\": \"gigabytes\", \"to_unit\": \"megabytes\"}"
+          }
+        }
+      ]
+    },
+    {
+      "id": "tool_09",
+      "axis": "tool_use",
+      "passed": true,
+      "tool_calls": [
+        {
+          "id": "call_0d67da23c3f14646a9d5528b",
+          "type": "function",
+          "function": {
+            "name": "lookup_metric",
+            "arguments": "{\"service\": \"billing\", \"date\": \"2026-08-10\"}"
+          }
+        }
+      ]
+    },
+    {
+      "id": "tool_10",
+      "axis": "tool_use",
+      "passed": true,
+      "tool_calls": [
+        {
+          "id": "call_557993f4862646e9981f5170",
+          "type": "function",
+          "function": {
+            "name": "convert_units",
+            "arguments": "{\"value\": 12, \"from_unit\": \"meters\", \"to_unit\": \"feet\"}"
+          }
+        }
+      ]
+    }
+  ]
+}
