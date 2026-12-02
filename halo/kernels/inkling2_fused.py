@@ -11,10 +11,6 @@ import triton
 import triton.language as tl
 from triton.language.extra.libdevice import tanh
 
-from halo.env import env_flag
-
-_FUSED_INKLING2_ENABLED = env_flag("HALO_FUSED_INKLING2", True)
-
 _MAX_ATTN_RES_BLOCKS = 16
 _MAX_ATTN_RES_QUERIES = 4
 _MAX_ATTN_RES_HIDDEN = 8192
@@ -678,8 +674,7 @@ def fused_attn_residual(
     total_blocks = block_states.shape[-2] + 1
     num_queries, hidden = queries.shape
     if (
-        not _FUSED_INKLING2_ENABLED
-        or not partial.is_cuda
+        not partial.is_cuda
         or total_blocks > _MAX_ATTN_RES_BLOCKS
         or not (1 <= num_queries <= _MAX_ATTN_RES_QUERIES)
         or hidden > _MAX_ATTN_RES_HIDDEN
@@ -863,7 +858,7 @@ def fused_dual_unweighted_rmsnorm_cat(
 ) -> torch.Tensor:
     """``cat([rmsnorm(hidden), rmsnorm(message)], dim=-1).to(out_dtype)`` in one pass."""
     hidden_dim = hidden.shape[-1]
-    if not _FUSED_INKLING2_ENABLED or not hidden.is_cuda or hidden_dim > 4096:
+    if not hidden.is_cuda or hidden_dim > 4096:
         h = hidden.float()
         m = message.float()
         h_n = h * torch.rsqrt(h.pow(2).mean(-1, keepdim=True) + eps)
@@ -987,8 +982,7 @@ def fused_tanh_gate_blend(
 ) -> torch.Tensor:
     """``(1 - tanh(fg_logits)) * hidden.float() + tanh(mg_logits) * message.float()`` in one pass."""
     if (
-        not _FUSED_INKLING2_ENABLED
-        or not hidden.is_cuda
+        not hidden.is_cuda
         or hidden.shape != message.shape
         or hidden.shape != fg_logits.shape
         or hidden.shape != mg_logits.shape
