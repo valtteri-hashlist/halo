@@ -31,10 +31,10 @@ track: "opt-nemotron"
 partner_tracks: []
 
 # One line naming what you did, for example "Fused MoE router removes two host syncs per layer".
-title: "Fused Triton Mamba-2 SSD chunk scan with native seq_idx boundaries for Nemotron-H"
+title: "Fused Triton Mamba-2 SSD chunk scan, gated RMSNorm, and ReLU-squared for Nemotron-H"
 
 # What you changed, where, and why it is better. Anyone can read it once you push this file to your public fork.
-description: "Replace Halo's per-document Python loop and pure-PyTorch grouped chunk scan in _document_chunk_scan with fused Triton Mamba-2 SSD forward and backward kernels in halo/kernels/mamba_ssd.py. The kernels respect packed-sequence seq_idx document boundaries across chunk cumsum, intra-chunk state, inter-chunk fp32 state passing, and chunk scan passes while computing reverse dA cumsum gradients in fp64, keeping fp32 inputs on the grouped reference path."
+description: "Replaces Halo's pure-PyTorch Mamba-2 chunk scan in halo/models/families/nemotron_h.py with fused Triton SSD forward and backward kernels in halo/kernels/mamba_ssd.py respecting packed seq_idx boundaries, fusing dt/dA cumsum and backward epilogues while avoiding contiguous copies on split inputs and keeping fp64 dA cumsum precision. Adds fused Triton per-group NemotronHRMSNormGated and bf16 fused_relu2 kernels in halo/kernels/nemotron_fused.py wired into halo/models/families/nemotron_h.py and EPNemotronHMoELayer in halo/distributed/expert_parallel/families/nemotron_h.py."
 
 # The commit of whitecircle/halo's competition branch that your work starts from: 40 lowercase hex
 # characters. It has to be a Halo commit, not one of your own. setup.sh fills it in. Everything between it
@@ -68,39 +68,62 @@ run:
 # and the same data. With a reference row, python scripts/benchmarks/reference/compare.py run measures both,
 # and compare.py report prints the block for this section (README, "Measuring an optimization").
 result:
-  metric: "tokens per second per GPU, geometric mean over the reference row's points"
-  unit: "tokens/s/GPU"
-  baseline: 8743.6
-  value: 12015.3
+  metric: tokens per second per GPU, geometric mean over the reference row's points
+  unit: tokens/s/GPU
   repeats: 3
   seed: 42
-  conditions: >-
-    reference row nemotron-3.5-lightning-sft-lora-ep8 (scripts/benchmarks/reference/rows.yaml), 25 steps, one discarded
-    warm-up launch per side, 3 interleaved repeats per side, base 2ffbfc15639dc288163214618e17a2e76d63c1fa, gain 1.3742 (+37.42%):
+  baseline: 8614.2
+  value: 13321.9
+  conditions: 'reference row nemotron-3.5-lightning-sft-lora-ep8 (scripts/benchmarks/reference/rows.yaml), 25 steps, one discarded
+    warm-up launch per side, 3 interleaved repeats per side, base 2ffbfc15639dc288163214618e17a2e76d63c1fa, gain 1.5465 (+54.65%):
     the geometric mean of the speedups of the 11 points both sides fit, a point within noise counted as 1.0 (none). Not measured:
     none. Checks passed on every repeat: finite_loss, batch_digests, order, data, step1_loss, loss_band, loss_mean. Peak allocated
     GiB, base/head: seq 1k, batch 1 13.4/13.3; seq 1k, largest batch that fits (32) 54.7/52.5; seq 2k, batch 1 14.7/14.6;
     seq 2k, largest batch that fits (20) 65.4/62.7; seq 4k, batch 1 17.4/17.2; seq 4k, largest batch that fits (11) 70.8/67.9;
     seq 8k, batch 1 22.7/22.2; seq 8k, largest batch that fits (6) 76.1/73.1; seq 16k, batch 1 33.4/32.5; seq 16k, largest
-    batch that fits (3) 76.1/73.2; seq 32k, batch 1 54.8/53.1; seq 32k, largest batch that fits (1) 54.8/53.1. Median seconds
-    from launch to the end of step 1, base/head: seq 1k, batch 1 101.5/96.6; seq 1k, largest batch that fits (32) 102.5/105.7;
-    seq 2k, batch 1 97.5/95.9; seq 2k, largest batch that fits (20) 103.3/101.4; seq 4k, batch 1 97.3/98.1; seq 4k, largest
-    batch that fits (11) 101.1/98.5; seq 8k, batch 1 97.9/95.2; seq 8k, largest batch that fits (6) 99.9/99.9; seq 16k, batch
-    1 94.8/96.3; seq 16k, largest batch that fits (3) 101.0/98.5; seq 32k, batch 1 105.8/97.5; seq 32k, largest batch that
-    fits (1) 105.8/97.5.
+    batch that fits (3) 76.2/73.2; seq 32k, batch 1 54.8/53.1; seq 32k, largest batch that fits (1) 54.8/53.1. Median seconds
+    from launch to the end of step 1, base/head: seq 1k, batch 1 100.8/102.4; seq 1k, largest batch that fits (32) 107.3/103.3;
+    seq 2k, batch 1 102.0/101.3; seq 2k, largest batch that fits (20) 105.5/103.2; seq 4k, batch 1 99.7/100.6; seq 4k, largest
+    batch that fits (11) 107.9/105.8; seq 8k, batch 1 100.0/102.1; seq 8k, largest batch that fits (6) 106.4/105.8; seq 16k,
+    batch 1 103.1/103.8; seq 16k, largest batch that fits (3) 109.2/107.5; seq 32k, batch 1 104.7/103.8; seq 32k, largest
+    batch that fits (1) 104.7/103.8.'
   points:
-  - {label: "seq 1k, batch 1", baseline: 2492.0, value: 2845.7}
-  - {label: "seq 1k, largest batch that fits (32)", baseline: 11233.9, value: 16881.8}
-  - {label: "seq 2k, batch 1", baseline: 5012.5, value: 5557.7}
-  - {label: "seq 2k, largest batch that fits (20)", baseline: 11345.8, value: 16981.5}
-  - {label: "seq 4k, batch 1", baseline: 9329.3, value: 10616.5}
-  - {label: "seq 4k, largest batch that fits (11)", baseline: 11267.8, value: 16867.5}
-  - {label: "seq 8k, batch 1", baseline: 10598.0, value: 14655.3}
-  - {label: "seq 8k, largest batch that fits (6)", baseline: 10985.0, value: 16572.4}
-  - {label: "seq 16k, batch 1", baseline: 10714.4, value: 15577.9}
-  - {label: "seq 16k, largest batch that fits (3)", baseline: 10677.0, value: 16139.9}
-  - {label: "seq 32k, batch 1", baseline: 10244.2, value: 15198.4}
-  - {label: "seq 32k, largest batch that fits (1)", baseline: 10244.2, value: 15198.4}
+  - label: seq 1k, batch 1
+    baseline: 2357.3
+    value: 2823.9
+  - label: seq 1k, largest batch that fits (32)
+    baseline: 11187.1
+    value: 19257.6
+  - label: seq 2k, batch 1
+    baseline: 4680.7
+    value: 5628.6
+  - label: seq 2k, largest batch that fits (20)
+    baseline: 11340.7
+    value: 19379.1
+  - label: seq 4k, batch 1
+    baseline: 9105.2
+    value: 11267.0
+  - label: seq 4k, largest batch that fits (11)
+    baseline: 11268.8
+    value: 19201.7
+  - label: seq 8k, batch 1
+    baseline: 10542.3
+    value: 17357.3
+  - label: seq 8k, largest batch that fits (6)
+    baseline: 10984.7
+    value: 18798.6
+  - label: seq 16k, batch 1
+    baseline: 10679.8
+    value: 17992.9
+  - label: seq 16k, largest batch that fits (3)
+    baseline: 10670.1
+    value: 18235.7
+  - label: seq 32k, batch 1
+    baseline: 10225.4
+    value: 17070.9
+  - label: seq 32k, largest batch that fits (1)
+    baseline: 10225.4
+    value: 17070.9
 
 # ------------------------------------------------------------------------------------------------------------
 # 4. Optimization tracks                                                                         (opt-* only)
@@ -180,8 +203,8 @@ artifacts:
   - "competition/artifacts/nemotron-3.5-lightning-sft-lora-ep8-result.json"
 agents:
   - {name: "Antigravity", model: "gemini-3-pro"}
-notes: "Measured on 8x NVIDIA B200 via compare.py run nemotron-3.5-lightning-sft-lora-ep8 with all 11 points outside noise and zero regressions."
-limitations: "Dispatches bfloat16 and float16 CUDA inputs when chunk_size is a power of two at least 16 with head_dim at most 64 and state_dim at most 128. Float32 inputs stay on Halo's grouped reference path."
+notes: "Measured on 8x NVIDIA B200 via compare.py run nemotron-3.5-lightning-sft-lora-ep8 (base 2ffbfc15639dc288163214618e17a2e76d63c1fa, head b69800a048396839de5c70f9f2268ad56f7368ee) with all 11 points outside noise and zero regressions."
+limitations: "SSD scan dispatches bfloat16 and float16 CUDA inputs when chunk_size is a power of two at least 16 with head_dim at most 64 and state_dim at most 128, keeping float32 on the grouped reference path. Fused gated RMSNorm and ReLU-squared run on CUDA and fall back to PyTorch on CPU."
 # Name the exact model you worked on as `model` under `extra`, by its Hub ID: submissions are compared on the same
 # model and GPU type. If you measured with a reference row, also name it as `reference_row`.
 # Every value under `extra` is a quoted string.
