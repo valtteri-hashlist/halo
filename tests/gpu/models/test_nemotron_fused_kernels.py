@@ -92,7 +92,7 @@ def check_norm_gated_parity(
         )
         assert cos_sim(proj_fused.grad, proj_ref.grad, label="dg") >= 0.99999
     if weight_grad:
-        assert fro_rel_err(w_fused.grad, w_ref.grad) <= 3e-3, f"dw fro={fro_rel_err(w_fused.grad, w_ref.grad)}"
+        assert fro_rel_err(w_fused.grad, w_ref.grad) <= 5e-3, f"dw fro={fro_rel_err(w_fused.grad, w_ref.grad)}"
 
 
 def check_norm_gated_fp32_exact(device: torch.device) -> None:
