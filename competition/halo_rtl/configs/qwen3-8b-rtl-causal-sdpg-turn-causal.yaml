@@ -65,10 +65,11 @@ max_retries: 1
 episode_timeout: 900.0
 
 # --- Rollout Generation ---
+rollout_thinking: false
 rollout_temperature: 1.0
 rollout_top_p: 1.0
-rollout_max_tokens: 6144
-rollout_max_episode_tokens: 28672
+rollout_max_tokens: 4096
+rollout_max_episode_tokens: 20480
 enable_prefetch: true
 
 # --- Sequence Lengths ---
