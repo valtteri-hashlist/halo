@@ -11,7 +11,10 @@ import torch.nn.functional as F
 from transformers import LlamaConfig, LlamaForCausalLM
 
 from halo.configs.grpo import SamplerReplayArguments, SamplerReplayConfig
+from halo.environments.episodes.episode_keys import COMPLETED_KEY
+from halo.environments.registry import build_environment
 from halo.environments.rollout_config import VLLM_BACKEND
+from halo.environments.tasks.countdown import verify_countdown_response
 from halo.trainers.grpo.environmental.environmental_rules import reject_unsupported_sampler_replay
 from halo.trainers.grpo.environmental.loss.sampler_replaying import (
     SamplerReplayInjector,
@@ -651,6 +654,22 @@ def test_gradient_checkpointing_does_not_corrupt_atw_or_recompute(use_reentrant:
 
     assert all(p.grad is not None and torch.isfinite(p.grad).all() for p in trainer.parameters())
     injector.remove_hooks()
+
+
+def test_countdown_verifier_and_environment():
+    assert verify_countdown_response("<answer>(25 - 5) * 4 + 1</answer>", [25, 5, 4, 1], 81)
+    assert verify_countdown_response("Reasoning... <answer>(10 + 5) * 2 = 30</answer>", [10, 5, 2], 30)
+    assert not verify_countdown_response("<answer>81</answer>", [25, 5, 4, 1], 81)
+    assert not verify_countdown_response("<answer>(25 + 25)</answer>", [25, 5], 50)
+    assert not verify_countdown_response("<answer>10 / 0</answer>", [10, 0], 10)
+
+    env = build_environment("countdown", {})
+    traj = env._reset_single("Use [10, 5, 2] to make 30.", context={"nums": [10, 5, 2], "target": 30})
+    traj.info[COMPLETED_KEY] = True
+    traj.info["final_response"] = "<answer>(10 + 5) * 2</answer>"
+    assert env._grade_episode(traj).objective == 1.0
+    traj.info["final_response"] = "<answer>10 + 5 + 2</answer>"
+    assert env._grade_episode(traj).objective == 0.0
 
 
 if __name__ == "__main__":
