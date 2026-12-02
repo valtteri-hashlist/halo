@@ -311,6 +311,7 @@ def _fused_causal_lm_forward(upstream, base_output_cls, slice_logits_to_keep):
         }
         return _LigerInkling2Output(loss=loss, logits=None, token_accuracy=token_accuracy, **fields)
 
+    forward._halo_fused_softcap_ce = True
     return forward
 
 

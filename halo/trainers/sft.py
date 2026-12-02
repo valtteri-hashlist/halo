@@ -183,7 +183,13 @@ class DistributedSFTTrainer(DistributedTrainerMixin, SFTTrainer):
         Liger, the skip-logits verdict, token accuracy and DFT's token scaling."""
         if self.aux_loss_enabled:
             inputs["output_router_logits"] = True
-        if self.args.use_liger_kernel:
+        if self.args.use_liger_kernel or (
+            not self.LOSS_READS_LOGITS
+            and self.parallelism_config.tp_size == 1
+            and self.parallelism_config.cp_size == 1
+            and self.parallelism_config.pp_size == 1
+            and getattr(base_transformers_model(self.model).forward, "_halo_fused_softcap_ce", False)
+        ):
             inputs["skip_logits"] = (
                 self.model.training
                 or self.args.prediction_loss_only
