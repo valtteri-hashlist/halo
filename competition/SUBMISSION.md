@@ -10,30 +10,30 @@
 
 ## What changed and why
 
-Standard 1-bit scalar RLVR drops `0/G` dead-start prompt groups and gives uniform credit across multi-turn reasoning and tool calls. We added Causal Env-SDPG to Halo's environmental GRPO trainer in `halo/trainers/grpo/environmental/loss/causal_sdpg.py` with a clean-room Apache-2.0 Verilog-2001 RTL environment verified by Verilator, Icarus Verilog, and Yosys.
+We built a clean-room Apache-2.0 multi-turn Verilog-2001 RTL environment (`competition/halo_rtl`) verified by Verilator, Icarus Verilog, and Yosys, and trained `unsloth/gpt-oss-20b-BF16` with Halo's environmental GRPO trainer. Base `gpt-oss-20b` passes `37.13%` (`127/342`) with `42.1%` (`48/114`) of eval tasks in the `0/3` dead-start regime and `0.425` training `sampling/degenerate_group_frac`, so pure on-policy 1-bit GRPO (`use_env_sdpg: false`) has ample reward variance.
 
-Live B200 runs exposed two multi-turn hindsight failure modes. First, appending hindsight after the assistant header caused a token-0 KL spike. Splicing hindsight before the user-turn boundary fixed it. Second, feeding future verifier outputs into a hindsight teacher penalized verification tools and `<|end|>` thinking-close tokens, dropping unmasked Step 20 `fixed_eval` pass@1 from `50.6%` to `29.4%`. Action-class causal masking via `sdpg_exclude_tools` and control-token masking via `sdpg_mask_control_tokens` reversed that drop, raising Step 20 `fixed_eval` pass@1 to `51.1%` and cutting zero-tool failures from `18.4%` at base to `0.9%` at Step 60.
+We also implemented Causal Env-SDPG (`halo/trainers/grpo/environmental/loss/causal_sdpg.py`) and ran a controlled ablation on identical compute, seed, and data. Because Causal Env-SDPG trails 1-bit GRPO on `gpt-oss-20b`, we ship the 1-bit GRPO Step 60 checkpoint (`valtteri-hashlist/halo-gpt-oss-20b-grpo-1bit-rtl`) and report Causal Env-SDPG as the negative ablation. Those B200 runs still uncovered two hindsight bugs we fixed in `causal_sdpg.py`: user-turn boundary splicing removes a token-0 KL spike, and `sdpg_exclude_tools` plus `sdpg_mask_control_tokens` reverses epistemic hindsight collapse (`29.4% -> 51.1%` `fixed_eval` at Step 20).
 
 ## Result
 
-On `unsloth/gpt-oss-20b-BF16` LoRA `r=64` trained for 60 steps on 4x B200 with seed `42` across 114 audited clean-room RTL tasks and evaluated over 3 seeds `101`, `202`, `303` with `max_turns=12`, `temperature=0.6`, and `max_tokens=8192`, `fixed_eval` pass@1 rose from `50.6%` to `62.2%`.
+Trained `unsloth/gpt-oss-20b-BF16` LoRA `r=64` for 60 steps on 4x B200 (seed `42`, `train_clean_114.jsonl`, zero eval overlap) and evaluated over 3 seeds `101`, `202`, `303` (`max_turns=12`, `temperature=0.6`, `max_tokens=8192`). Paired tests use one-sided stratified sign-flip (`50k` flips) and task-clustered bootstrap (`20k`), reporting `max(p_boot, p_flip)` via `uv run --no-project --with numpy python3 scratch/rl/paired_bootstrap.py base-gpt-oss-20b gptoss-arm1-ckpt60`.
 
-- `fixed_eval`: pass@1 `50.6% -> 62.2%`, pass@3 `73.3% -> 80.0%`, `lint_clean` `78.9% -> 84.4%`, `synth_clean` `93.3% -> 93.3%`
-- `fixed_eval` `protocol_fsm` dead-start family: pass@1 `5.6% -> 8.3%`, pass@3 `16.7% -> 25.0%`
-- `ood_family` `dsp_pipe` unseen family: pass@1 `13.0% -> 13.0%`, pass@3 `30.6% -> 33.3%`
-- `fresh_ood_s9999` fresh generator split: pass@1 `40.7% -> 51.8%`, pass@3 `61.1% -> 66.7%`, `protocol_fsm` `0.0% -> 11.1%`, `lint_clean` `70.4% -> 85.2%`, `synth_clean` `96.3% -> 94.4%`
-- General non-regression across 40 math, knowledge, instruction-following, and tool-use items: `97.5% -> 97.5%`
-- Zero-tool failure rate across all 342 eval episodes: `18.4% -> 0.9%`
-- `fixed_eval` average tokens per episode: `29,491.6 -> 43,068.2`
-- Controlled 60-step 1-bit GRPO baseline: `61.7%` `fixed_eval`, `31.5%` `ood_family`, `57.4%` `fresh_ood_s9999`
+- All 342 episodes (114 tasks): `37.13% -> 51.46%` (`+14.33 pts`, 95% CI `[+8.77, +19.88]`, `W/T/L=47/56/11`, `p < 0.0001`)
+- `fixed_eval` (60 tasks): pass@1 `50.6% -> 61.7%` (`+11.11 pts`, `p = 0.0029`), pass@3 `73.3% -> 80.0%`, `lint_clean` `78.9% -> 87.8%`, `synth_clean` `93.3% -> 91.7%`
+- `ood_family` `dsp_pipe` (36 tasks): pass@1 `13.0% -> 31.5%` (`+18.52 pts`, `p = 0.0035`), pass@3 `30.6% -> 52.8%`, `lint_clean` `62.0% -> 75.9%`, `synth_clean` `86.1% -> 88.9%`
+- `fresh_ood_s9999` (18 tasks): pass@1 `40.7% -> 57.4%` (`+16.67 pts`, `p = 0.0076`), pass@3 `61.1% -> 66.7%`, `lint_clean` `70.4% -> 81.5%`, `synth_clean` `96.3% -> 92.6%`
+- General non-regression (40 items): `97.5% -> 97.5%`. Zero-tool failures: `18.4% -> 0.0%` (`63/342 -> 0/342`)
+- Token profile (all-342): total tokens rose `32,309.7 -> 44,180.8` (`+36.7%`, `fixed_eval` `29,491.6 -> 38,164.8`) as tool calls rose `5.49 -> 8.30`, while completion tokens dropped `12,172.2 -> 10,872.9` (`-10.7%`)
+- Causal Env-SDPG negative ablations: unmasked `v2` Step 20 `22.81%` all-342 (`29.4%` fixed), masked `v3` Step 60 `45.03%` (`62.2%` fixed, `13.0%` `dsp_pipe`, `51.8%` fresh, `-6.43 pts` vs Arm 1 `p = 0.9971`, `-18.52 pts` on `dsp_pipe` `p = 1.0000`), `v4` `zero_only` Step 20 `45.03%` (`26.9%` `dsp_pipe`, `-6.43 pts` vs Arm 1 `p = 0.9922`), Arm 3 `v4` Step 60 `med` `42.11%`
 
 ## How to reproduce
 
 ```bash
-bash competition/halo_rtl/scripts/repro_train.sh competition/halo_rtl/configs/gptoss-20b-rtl-causal-sdpg.yaml train_clean_114.jsonl ./outputs/ft-gpt-oss
+bash competition/halo_rtl/scripts/repro_train.sh competition/halo_rtl/configs/gptoss-20b-rtl-grpo-1bit.yaml train_clean_114.jsonl ./outputs/ft-gpt-oss
+bash competition/halo_rtl/scripts/repro_eval.sh valtteri-hashlist/halo-gpt-oss-20b-grpo-1bit-rtl ./outputs/eval-rtl
 ```
 
-Requires 4x B200 GPUs with 1 vLLM rollout server and 3 ZeRO-2 trainer ranks. Runs in 284 minutes.
+Requires 4x B200 GPUs (1 vLLM + 3 ZeRO-2 trainer ranks). Trains in 263 minutes.
 
 ## What it builds on
 
@@ -42,7 +42,7 @@ Requires 4x B200 GPUs with 1 vLLM rollout server and 3 ZeRO-2 trainer ranks. Run
 
 ## Limits
 
-Gating Causal Env-SDPG with `zero_or_failed` keeps reverse-KL active on failed rollouts inside mixed groups through Step 60. That raises `fixed_eval` to `62.2%` against `61.7%` for 1-bit GRPO, preserves `synth_clean` at `93.3%` on `fixed_eval` and `94.4%` on `fresh_ood_s9999` against `96.3%` base, and breaks `protocol_fsm`. It trails 1-bit GRPO on the unseen `dsp_pipe` family at `13.0%` vs `31.5%`, and raises episode token count from `29,491.6` to `43,068.2`. Our `zero_only` gate mode targets `0/G` dead-start groups so mixed groups stay on on-policy GRPO.
+On-policy 1-bit GRPO raises total episode tokens `36.7%` (`32,309.7 -> 44,180.8`) because multi-turn tool calls rise from `5.49` to `8.30` per episode, expanding prompt context across turns even as completion tokens fall `10.7%` (`12,172.2 -> 10,872.9`). Synthesis-clean rates dip on `fixed_eval` (`93.3% -> 91.7%`) and `fresh_ood_s9999` (`96.3% -> 92.6%`). Causal Env-SDPG trails 1-bit GRPO on `gpt-oss-20b` (`-6.43 pts` overall, `-18.52 pts` on `dsp_pipe`), confirming hindsight distillation hurts when base dead-start share is low (`42.1%`).
 
 ## Acknowledgment
 

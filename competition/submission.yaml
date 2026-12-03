@@ -5,59 +5,72 @@ partner_tracks:
   - modal
   - nebius
   - baseten
-title: "Action-class and control-token masked Causal Env-SDPG for multi-turn Verilog-2001 RTL design"
+title: "On-policy 1-bit Environmental GRPO on gpt-oss-20b lifts multi-turn RTL pass@1 by +14.33 pts and beats Causal Env-SDPG in the non-dead-start regime"
 description: >-
-  Adds Causal Env-SDPG to Halo environmental GRPO in halo/trainers/grpo/environmental/loss/causal_sdpg.py
-  with user-turn boundary hindsight splicing, action-class causal masking (sdpg_exclude_tools) that keeps
-  hindsight gradients off epistemic verification tools, control-token masking (sdpg_mask_control_tokens)
-  that protects thinking-close and channel-header tokens, and dead-start rescue gating (zero_or_failed and
-  zero_only). Trains unsloth/gpt-oss-20b-BF16 on a clean-room Apache-2.0 multi-turn RTL environment verified
-  by Verilator, Icarus Verilog, and Yosys.
+  Trains unsloth/gpt-oss-20b-BF16 with LoRA r=64 on our clean-room Apache-2.0 multi-turn Verilog-2001 RTL
+  environment verified by Verilator, Icarus Verilog, and Yosys. Pure on-policy 1-bit Environmental GRPO
+  (use_env_sdpg: false) lifts all-342 pass@1 from 37.13% to 51.46% (+14.33 pts, 95% CI [+8.77, +19.88],
+  one-sided stratified sign-flip p < 0.0001), improves all three splits including unseen dsp_pipe (+18.52 pts,
+  p = 0.0035), eliminates zero-tool failures (18.4% to 0.0%), and holds 97.5% general non-regression. We also
+  report the controlled negative ablation of Causal Env-SDPG (halo/trainers/grpo/environmental/loss/causal_sdpg.py):
+  because base gpt-oss-20b has only 42.1% 0/3 dead-start tasks (0.425 training degenerate group fraction),
+  hindsight distillation hurts unseen-family generalization (-18.52 pts on dsp_pipe vs 1-bit GRPO, p = 1.0000)
+  while exposing two multi-turn hindsight failure modes fixed by action-class and control-token masking.
 base_commit: "2ffbfc15639dc288163214618e17a2e76d63c1fa"
 
 run:
   command: >-
     bash competition/halo_rtl/scripts/repro_train.sh
-    competition/halo_rtl/configs/gptoss-20b-rtl-causal-sdpg.yaml
+    competition/halo_rtl/configs/gptoss-20b-rtl-grpo-1bit.yaml
     train_clean_114.jsonl ./outputs/ft-gpt-oss
-  config: "competition/halo_rtl/configs/gptoss-20b-rtl-causal-sdpg.yaml"
+  config: "competition/halo_rtl/configs/gptoss-20b-rtl-grpo-1bit.yaml"
   gpus: 4
   hardware: "B200"
-  minutes: 284
+  minutes: 263
 
 result:
-  metric: "fixed_eval pass@1"
+  metric: "all-342 overall pass@1"
   unit: "percent"
-  baseline: 50.6
-  value: 62.2
+  baseline: 37.13
+  value: 51.46
   repeats: 3
   seed: 42
   conditions: >-
     unsloth/gpt-oss-20b-BF16 LoRA r=64 alpha=128, 60 steps, 4x B200 (1 vLLM + 3 ZeRO-2 trainer ranks),
     114 audited clean-room RTL tasks (train_clean_114.jsonl, 0 overlap with eval/ood/fresh splits),
-    eval seeds [101, 202, 303], max_turns 12, temperature 0.6, max_tokens 8192
+    eval seeds [101, 202, 303], max_turns 12, temperature 0.6, max_tokens 8192. Paired inference uses
+    one-sided stratified sign-flip permutation (50k flips) and task-clustered bootstrap (20k resamples)
+    on per-task 3-seed pass@1 means, reporting max(p_boot, p_flip).
   points:
-    - {label: "fixed_eval pass@1 (60 tasks, 180 eps)", baseline: 50.6, value: 62.2}
+    - {label: "all-342 overall pass@1 (114 tasks, 342 eps, p<0.0001)", baseline: 37.13, value: 51.46}
+    - {label: "fixed_eval pass@1 (60 tasks, 180 eps, p=0.0029)", baseline: 50.6, value: 61.7}
     - {label: "fixed_eval pass@3 (60 tasks)", baseline: 73.3, value: 80.0}
-    - {label: "fixed_eval lint_clean (percent)", baseline: 78.9, value: 84.4}
-    - {label: "fixed_eval synth_clean (percent)", baseline: 93.3, value: 93.3}
-    - {label: "fixed_eval protocol_fsm pass@1 (0/G dead-start family)", baseline: 5.6, value: 8.3}
-    - {label: "fixed_eval protocol_fsm pass@3 (0/G dead-start family)", baseline: 16.7, value: 25.0}
-    - {label: "ood_family dsp_pipe pass@1 (36 unseen tasks, 108 eps)", baseline: 13.0, value: 13.0}
-    - {label: "ood_family dsp_pipe pass@3 (36 unseen tasks)", baseline: 30.6, value: 33.3}
-    - {label: "fresh_ood_s9999 pass@1 (18 fresh tasks, 54 eps)", baseline: 40.7, value: 51.8}
+    - {label: "fixed_eval lint_clean (percent)", baseline: 78.9, value: 87.8}
+    - {label: "fixed_eval synth_clean (percent)", baseline: 93.3, value: 91.7}
+    - {label: "ood_family dsp_pipe pass@1 (36 unseen tasks, 108 eps, p=0.0035)", baseline: 13.0, value: 31.5}
+    - {label: "ood_family dsp_pipe pass@3 (36 unseen tasks)", baseline: 30.6, value: 52.8}
+    - {label: "ood_family dsp_pipe lint_clean (percent)", baseline: 62.0, value: 75.9}
+    - {label: "ood_family dsp_pipe synth_clean (percent)", baseline: 86.1, value: 88.9}
+    - {label: "fresh_ood_s9999 pass@1 (18 fresh tasks, 54 eps, p=0.0076)", baseline: 40.7, value: 57.4}
     - {label: "fresh_ood_s9999 pass@3 (18 fresh tasks)", baseline: 61.1, value: 66.7}
-    - {label: "fresh_ood_s9999 protocol_fsm pass@1 (0/G dead-start family)", baseline: 0.0, value: 11.1}
-    - {label: "fresh_ood_s9999 lint_clean (percent)", baseline: 70.4, value: 85.2}
-    - {label: "fresh_ood_s9999 synth_clean (percent)", baseline: 96.3, value: 94.4}
+    - {label: "fresh_ood_s9999 lint_clean (percent)", baseline: 70.4, value: 81.5}
+    - {label: "fresh_ood_s9999 synth_clean (percent)", baseline: 96.3, value: 92.6}
     - {label: "general_nonregression overall (40 items, percent)", baseline: 97.5, value: 97.5}
-    - {label: "zero_tool failure rate across 342 eps (percent, lower is better)", baseline: 18.4, value: 0.9}
-    - {label: "fixed_eval avg tokens per episode (lower is better)", baseline: 29491.6, value: 43068.2}
-    - {label: "ablation: Arm 1 1-bit GRPO Step 60 fixed_eval pass@1", baseline: 50.6, value: 61.7}
-    - {label: "ablation: Arm 1 1-bit GRPO Step 60 ood_family dsp_pipe pass@1", baseline: 13.0, value: 31.5}
-    - {label: "ablation: Arm 1 1-bit GRPO Step 60 fresh_ood_s9999 pass@1", baseline: 40.7, value: 57.4}
+    - {label: "zero_tool failure rate across 342 eps (percent, lower is better)", baseline: 18.4, value: 0.0}
+    - {label: "all-342 avg total tokens per episode (lower is better)", baseline: 32309.7, value: 44180.8}
+    - {label: "all-342 avg completion tokens per episode (lower is better)", baseline: 12172.2, value: 10872.9}
+    - {label: "all-342 avg tool calls per episode", baseline: 5.49, value: 8.30}
+    - {label: "fixed_eval avg total tokens per episode (lower is better)", baseline: 29491.6, value: 38164.8}
+    - {label: "ablation: Arm 2 v2 unmasked SDPG Step 20 all-342 pass@1", baseline: 37.13, value: 22.81}
     - {label: "ablation: Arm 2 v2 unmasked SDPG Step 20 fixed_eval pass@1", baseline: 50.6, value: 29.4}
     - {label: "ablation: Arm 2 v3 masked SDPG Step 20 fixed_eval pass@1", baseline: 50.6, value: 51.1}
+    - {label: "ablation: Arm 2 v3 masked SDPG Step 60 all-342 pass@1", baseline: 37.13, value: 45.03}
+    - {label: "ablation: Arm 2 v3 masked SDPG Step 60 fixed_eval pass@1", baseline: 50.6, value: 62.2}
+    - {label: "ablation: Arm 2 v3 masked SDPG Step 60 ood_family dsp_pipe pass@1", baseline: 13.0, value: 13.0}
+    - {label: "ablation: Arm 2 v3 masked SDPG Step 60 fresh_ood_s9999 pass@1", baseline: 40.7, value: 51.8}
+    - {label: "ablation: Arm 2 v4 zero_only SDPG Step 20 all-342 pass@1", baseline: 37.13, value: 45.03}
+    - {label: "ablation: Arm 2 v4 zero_only SDPG Step 20 ood_family dsp_pipe pass@1", baseline: 13.0, value: 26.9}
+    - {label: "ablation: Arm 3 v4 efficiency SDPG Step 60 med all-342 pass@1", baseline: 37.13, value: 42.11}
 
 optimization:
   category: ""
@@ -67,11 +80,11 @@ optimization:
   post: ""
 
 finetune:
-  checkpoint: "https://huggingface.co/valtteri-hashlist/halo-gpt-oss-20b-causal-sdpg-rtl"
-  recipe: "competition/halo_rtl/configs/gptoss-20b-rtl-causal-sdpg.yaml"
+  checkpoint: "https://huggingface.co/valtteri-hashlist/halo-gpt-oss-20b-grpo-1bit-rtl"
+  recipe: "competition/halo_rtl/configs/gptoss-20b-rtl-grpo-1bit.yaml"
   command: >-
     bash competition/halo_rtl/scripts/repro_train.sh
-    competition/halo_rtl/configs/gptoss-20b-rtl-causal-sdpg.yaml
+    competition/halo_rtl/configs/gptoss-20b-rtl-grpo-1bit.yaml
     train_clean_114.jsonl ./outputs/ft-gpt-oss
   dataset: "https://huggingface.co/datasets/valtteri-hashlist/halo-rtl-cleanroom"
   dataset_code: "competition/halo_rtl/halo_rtl/generator.py"
@@ -79,15 +92,15 @@ finetune:
     - "clean-room procedural RTL generator (competition/halo_rtl/halo_rtl/generator.py) verified by Verilator 5.020, Icarus Verilog 12.0, and Yosys 0.33"
   eval_command: >-
     bash competition/halo_rtl/scripts/repro_eval.sh
-    valtteri-hashlist/halo-gpt-oss-20b-causal-sdpg-rtl ./outputs/eval-rtl
+    valtteri-hashlist/halo-gpt-oss-20b-grpo-1bit-rtl ./outputs/eval-rtl
   eval_data: "https://huggingface.co/datasets/valtteri-hashlist/halo-rtl-cleanroom"
   post: ""
 
 partner:
   used: >-
     Modal for 4x B200 RL training and 1x B200 3-seed evaluation across all ablation arms, Nebius Token Factory
-    (openai/gpt-oss-120b) for blind A/B trajectory judging across 18 paired suites (540 pairs), and Baseten
-    sandbox verification for clean-room EDA container checks.
+    (openai/gpt-oss-120b) for blind A/B trajectory judging, and Baseten sandbox verification for clean-room
+    EDA container checks.
   url: ""
   video: ""
 
@@ -99,12 +112,16 @@ builds_on:
 writeup: ""
 artifacts:
   - "competition/artifacts/ft-gpt-oss/base-gpt-oss-20b_eval.json"
-  - "competition/artifacts/ft-gpt-oss/gptoss-arm2-v3-ckpt60_eval.json"
-  - "competition/artifacts/ft-gpt-oss/gptoss-arm2-v3-ckpt60_general.json"
+  - "competition/artifacts/ft-gpt-oss/base-gpt-oss-20b_general.json"
   - "competition/artifacts/ft-gpt-oss/gptoss-arm1-ckpt60_eval.json"
+  - "competition/artifacts/ft-gpt-oss/gptoss-arm1-ckpt60_general.json"
   - "competition/artifacts/ft-gpt-oss/gptoss-arm2-v2-ckpt20_eval.json"
   - "competition/artifacts/ft-gpt-oss/gptoss-arm2-v3-ckpt20_eval.json"
   - "competition/artifacts/ft-gpt-oss/gptoss-arm2-v3-ckpt40_eval.json"
+  - "competition/artifacts/ft-gpt-oss/gptoss-arm2-v3-ckpt60_eval.json"
+  - "competition/artifacts/ft-gpt-oss/gptoss-arm2-v3-ckpt60_general.json"
+  - "competition/artifacts/ft-gpt-oss/arm2-v4-zero-only-ckpt20_eval.json"
+  - "competition/artifacts/ft-gpt-oss/arm2-v4-zero-only-ckpt20_general.json"
   - "competition/artifacts/ft-gpt-oss/gptoss-arm3-v4-ckpt60-med_eval.json"
   - "competition/artifacts/ft-gpt-oss/gptoss-arm3-v4-ckpt60-low_eval.json"
   - "competition/artifacts/ft-gpt-oss/ablation_epistemic_hindsight_paradox.json"
@@ -112,14 +129,17 @@ agents:
   - name: "Antigravity"
     model: "gemini-3-pro"
 notes: >-
-  Controlled 1-bit GRPO Step 60 baseline checkpoint is also staged privately at
-  https://huggingface.co/valtteri-hashlist/halo-gpt-oss-20b-grpo-1bit-rtl for full ablation reproducibility.
+  Primary track checkpoint is Arm 1 (1-bit GRPO Step 60) at https://huggingface.co/valtteri-hashlist/halo-gpt-oss-20b-grpo-1bit-rtl.
+  The negative-ablation Causal Env-SDPG v3 Step 60 checkpoint is also staged privately at
+  https://huggingface.co/valtteri-hashlist/halo-gpt-oss-20b-causal-sdpg-rtl for full reproducibility.
   Private HuggingFace repos and final_review remain gated until owner approval before the Dec 10 cutoff.
 limitations: >-
-  Arm 2 v3 (zero_or_failed gating) improves fixed_eval pass@1 (62.2 vs Arm 1 61.7), preserves fixed synth_clean
-  at 93.3 (vs Arm 1 91.7) and fresh_ood synth_clean at 94.4 (vs base 96.3 and Arm 1 92.6), and breaks the 0/G
-  dead-start protocol_fsm family (8.3 fixed, 11.1 fresh OOD vs Arm 1 5.6 and 0.0), but trails Arm 1 on the
-  completely unseen ood_family dsp_pipe (13.0 vs 31.5 pass@1) and uses more tokens per episode than base
-  (43,068.2 vs 29,491.6). A follow-up zero_only dead-start-only gate (Arm 2 v4) is training to combine both.
+  Arm 1 1-bit GRPO increases all-342 total tokens per episode by 36.7% (32,309.7 to 44,180.8, fixed_eval
+  29,491.6 to 38,164.8) because the policy calls EDA verification tools more often (5.49 to 8.30 tools/ep)
+  and pays prompt context growth across turns, even though completion tokens per episode drop 10.7%
+  (12,172.2 to 10,872.9). Synth-clean rates dip slightly on fixed_eval (93.3% to 91.7%) and fresh_ood_s9999
+  (96.3% to 92.6%). Causal Env-SDPG is a negative result on gpt-oss-20b: both v3 Step 60 and v4 zero_only
+  Step 20 trail 1-bit GRPO by 6.43 pts overall (p >= 0.992), confirming that hindsight distillation should be
+  reserved for high dead-start regimes rather than models with strong base on-policy pass rates.
 extra:
   model: "unsloth/gpt-oss-20b-BF16"
