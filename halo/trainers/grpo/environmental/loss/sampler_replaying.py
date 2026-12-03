@@ -232,8 +232,6 @@ class SamplerReplayInjector:
         self._head_cursor = 0
         self._max_distance: torch.Tensor | None = None
         self._worst_layer: torch.Tensor | None = None
-        self._capture_unreplayed_final = False
-        self._unreplayed_final: list[torch.Tensor] = []
         self._handles: list = []
 
         self._install_hooks()
@@ -284,7 +282,6 @@ class SamplerReplayInjector:
         dense: bool,
         batch_chunk_size: int,
         device: torch.device,
-        capture_unreplayed_final: bool = False,
     ) -> None:
         """Arm replay for one microbatch; stays armed through backward recomputation until :meth:`disarm`."""
         n_comps_list = [None] * len(row_ids) if n_comps is None else list(n_comps)
@@ -326,8 +323,6 @@ class SamplerReplayInjector:
         self._head_cursor = 0
         self._max_distance = torch.zeros(completion_shape, dtype=torch.float32, device=device)
         self._worst_layer = torch.zeros(completion_shape, dtype=torch.long, device=device)
-        self._capture_unreplayed_final = capture_unreplayed_final and self._config.mode == "final"
-        self._unreplayed_final = []
         self._active = True
 
     def disarm(self) -> None:
@@ -337,14 +332,6 @@ class SamplerReplayInjector:
         self._group_row_offsets = []
         self._max_distance = None
         self._worst_layer = None
-        self._capture_unreplayed_final = False
-        self._unreplayed_final = []
-
-    def drain_unreplayed_final(self) -> list[torch.Tensor]:
-        """Return and clear unreplayed final-norm outputs captured during ``final`` mode forward passes."""
-        out = self._unreplayed_final
-        self._unreplayed_final = []
-        return out
 
     @contextlib.contextmanager
     def replaying(
@@ -475,8 +462,6 @@ class SamplerReplayInjector:
                 f"SamplerReplayInjector final norm call {plan_idx + 1} exceeded planned {len(self._plans)} calls"
             )
         plan = self._plans[plan_idx]
-        if self._capture_unreplayed_final and not in_backward_pass():
-            self._unreplayed_final.append(output)
         if plan.final_indices is None or plan.final_rec is None:
             return None
         if plan.comp_in_final_coords is not None:
@@ -649,7 +634,6 @@ class SamplerReplayMixin:
             dense=dense,
             batch_chunk_size=batch_chunk_size,
             device=batch["completion_ids"].device,
-            capture_unreplayed_final=getattr(self, "_armed_completion_term", None) is not None,
         )
         scored = super()._get_per_token_logps_and_entropies(
             model, input_ids, attention_mask, logits_to_keep, *args, **kwargs
@@ -660,31 +644,6 @@ class SamplerReplayMixin:
             target[IMPORTANCE_RATIO_KEY] = target[IMPORTANCE_RATIO_KEY] * atw.weight
             self._record_atw_metrics(batch, atw)
         return scored
-
-    def _completion_term_hidden(
-        self, hidden: torch.Tensor, *, logits_to_keep: int, widths: list[int] | None
-    ) -> torch.Tensor:
-        """Under ``final`` replay, score armed completion terms (e.g. Causal Env-SDPG) on the trainer's unreplayed
-        final hidden states so self-distillation compares same-precision student and teacher without quantization-KL
-        leakage, while GRPO log-probs keep exact Theorem-1 STE Score Centering."""
-        injector = self._sampler_replay_injector
-        if injector is None or self._sampler_replay is None or self._sampler_replay.mode != "final":
-            return super()._completion_term_hidden(hidden, logits_to_keep=logits_to_keep, widths=widths)
-        unreplayed = injector.drain_unreplayed_final()
-        if not unreplayed:
-            return super()._completion_term_hidden(hidden, logits_to_keep=logits_to_keep, widths=widths)
-        if widths is None:
-            if len(unreplayed) != 1:
-                raise RuntimeError(
-                    f"Expected 1 unreplayed final-norm output for padded completion term, got {len(unreplayed)}."
-                )
-            return unreplayed[0][:, :-1, :][:, -logits_to_keep:, :]
-        if len(unreplayed) != len(widths):
-            raise RuntimeError(
-                f"Expected {len(widths)} unreplayed final-norm outputs for dense completion term, "
-                f"got {len(unreplayed)}."
-            )
-        return torch.cat([u[0, :-1, :][-w:, :] for u, w in zip(unreplayed, widths, strict=True)])
 
     def _record_atw_metrics(self, batch: Mapping, atw: ATWMetrics) -> None:
         if self._sampler_replay_metrics is None:
