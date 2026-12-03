@@ -74,9 +74,9 @@ finetune:
     competition/halo_rtl/configs/gptoss-20b-rtl-causal-sdpg.yaml
     train_clean_114.jsonl ./outputs/ft-gpt-oss
   dataset: "https://huggingface.co/datasets/valtteri-hashlist/halo-rtl-cleanroom"
-  dataset_code: "competition/halo_rtl/halo_rtl/tasks.py"
+  dataset_code: "competition/halo_rtl/halo_rtl/generator.py"
   generated_with:
-    - "clean-room procedural RTL generator (competition/halo_rtl/halo_rtl/tasks.py) verified by Verilator 5.020, Icarus Verilog 12.0, and Yosys 0.33"
+    - "clean-room procedural RTL generator (competition/halo_rtl/halo_rtl/generator.py) verified by Verilator 5.020, Icarus Verilog 12.0, and Yosys 0.33"
   eval_command: >-
     bash competition/halo_rtl/scripts/repro_eval.sh
     valtteri-hashlist/halo-gpt-oss-20b-causal-sdpg-rtl ./outputs/eval-rtl
