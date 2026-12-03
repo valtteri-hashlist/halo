@@ -1,9 +1,9 @@
 {
   "model": "lora_adapter",
-  "overall": 0.975,
+  "overall": 0.95,
   "by_axis": {
     "math": 0.9,
-    "knowledge": 1.0,
+    "knowledge": 0.9,
     "instruction_following": 1.0,
     "tool_use": 1.0
   },
@@ -36,7 +36,7 @@
       "id": "if_05",
       "axis": "instruction_following",
       "passed": true,
-      "output": "\n\n- Sunlight is captured and converted into electricity using panels.  \n- Clean energy source that reduces reliance on fossil fuels."
+      "output": "\n\n- Renewable power source derived from sunlight  \n- Converts sunlight into electricity without needing fuel or emissions"
     },
     {
       "id": "if_06",
@@ -66,7 +66,7 @@
       "id": "if_10",
       "axis": "instruction_following",
       "passed": true,
-      "output": "\n\nScientific claims must be verifiable to maintain integrity. Verifiable evidence allows for replication and validation by other researchers."
+      "output": "\n\nScientific claims require verifiable evidence to ensure credibility. Verifiable data strengthens conclusions, allowing others to replicate results accurately."
     },
     {
       "id": "know_01",
@@ -101,8 +101,8 @@
     {
       "id": "know_06",
       "axis": "knowledge",
-      "passed": true,
-      "output": "\n\nThe time complexity of binary search on a sorted array of n elements is **O(log n)**. Each step reduces the search space by half, leading to logarithmic growth in the number of operations required."
+      "passed": false,
+      "output": "\n\nThe time complexity of binary search on a sorted array of $ n $ elements is $ O(\\log n) $. \n\n**Explanation:**  \nBinary search repeatedly halves the search space, reducing the problem size by a facto"
     },
     {
       "id": "know_07",
@@ -120,7 +120,7 @@
       "id": "know_09",
       "axis": "knowledge",
       "passed": true,
-      "output": "\n\nFarad"
+      "output": "\n\nfarad"
     },
     {
       "id": "know_10",
@@ -132,13 +132,13 @@
       "id": "math_01",
       "axis": "math",
       "passed": true,
-      "output": "\n\n770"
+      "output": "\n\nTo solve the expression $ 37 \\times 24 - 118 $, we proceed step by step:\n\n---\n\n### Step 1: Multiply 37 by 24\n\nWe can break this down using the distributive property:\n\n$$\n37 \\times 24 = 37 \\times (20"
     },
     {
       "id": "math_02",
       "axis": "math",
       "passed": true,
-      "output": "\n\nTo determine the average speed of the train, we use the standard formula for average speed:\n\n$$\n\\text{Average speed} = \\frac{\\text{Total distance}}{\\text{Total time}}\n$$\n\n---\n\n### Step 1: Identify t"
+      "output": "\n\nTo determine the average speed of the train, we use the standard formula for average speed:\n\n$$\n\\text{Average speed} = \\frac{\\text{Total distance}}{\\text{Total time}}\n$$\n\n---\n\n### Given:\n- **Distanc"
     },
     {
       "id": "math_03",
@@ -150,13 +150,13 @@
       "id": "math_04",
       "axis": "math",
       "passed": true,
-      "output": "\n\nTo find the sum of the first 15 positive integers, we can use the well-known formula for the sum of the first $ n $ positive integers:\n\n$$\n\\text{Sum} = \\frac{n(n+1)}{2}\n$$\n\n---\n\n### Step-by-step Cal"
+      "output": "\n\nTo find the sum of the first 15 positive integers, we can use the well-known formula for the sum of the first $ n $ positive integers:\n\n$$\nS = \\frac{n(n + 1)}{2}\n$$\n\nHere, $ n = 15 $. Substituting i"
     },
     {
       "id": "math_05",
       "axis": "math",
       "passed": true,
-      "output": "\n\nTo find the area of a rectangle, we use the formula:\n\n$$\n\\text{Area} = \\text{length} \\times \\text{width}\n$$\n\nWe are given:\n- Perimeter $ P = 54 $ cm\n- Width $ w = 11 $ cm\n\n---\n\n### Step 1: Use the p"
+      "output": "\n\nTo find the area of the rectangle, we start with the given information:\n\n- **Perimeter (P)** = 54 cm  \n- **Width (w)** = 11 cm  \n- **Length (l)** = ?  \n- **Area (A)** = ?\n\n---\n\n### Step 1: Use the P"
     },
     {
       "id": "math_06",
@@ -173,13 +173,13 @@
     {
       "id": "math_08",
       "axis": "math",
-      "passed": false,
+      "passed": true,
       "output": "\n\nTo determine the number of **distinct permutations** of the letters in the word **\"LEVEL\"**, we begin by analyzing the composition of the word.\n\n---\n\n### Step 1: Count the Total Letters and Identify"
     },
     {
       "id": "math_09",
       "axis": "math",
-      "passed": true,
+      "passed": false,
       "output": "\n\nTo find the **greatest common divisor (GCD)** of 252 and 198, we can apply the **Euclidean algorithm**, which is an efficient method for computing the GCD of two integers.\n\n---\n\n### Step-by-Step App"
     },
     {
@@ -194,7 +194,7 @@
       "passed": true,
       "tool_calls": [
         {
-          "id": "chatcmpl-tool-ae9d73e791ba8189",
+          "id": "chatcmpl-tool-a4f0e85bf21773d6",
           "type": "function",
           "function": {
             "name": "lookup_metric",
@@ -209,7 +209,7 @@
       "passed": true,
       "tool_calls": [
         {
-          "id": "chatcmpl-tool-96fbb372ad669f58",
+          "id": "chatcmpl-tool-8f4fb7b57c5a0b31",
           "type": "function",
           "function": {
             "name": "convert_units",
@@ -224,7 +224,7 @@
       "passed": true,
       "tool_calls": [
         {
-          "id": "chatcmpl-tool-ab9bedfaeba5a934",
+          "id": "chatcmpl-tool-b2bab8aac4cd94dc",
           "type": "function",
           "function": {
             "name": "lookup_metric",
@@ -239,7 +239,7 @@
       "passed": true,
       "tool_calls": [
         {
-          "id": "chatcmpl-tool-851b39488139097b",
+          "id": "chatcmpl-tool-8bcc692ac9f4521a",
           "type": "function",
           "function": {
             "name": "convert_units",
@@ -254,7 +254,7 @@
       "passed": true,
       "tool_calls": [
         {
-          "id": "chatcmpl-tool-96c946f55df59c99",
+          "id": "chatcmpl-tool-b32c8a5e49c333ca",
           "type": "function",
           "function": {
             "name": "lookup_metric",
@@ -269,7 +269,7 @@
       "passed": true,
       "tool_calls": [
         {
-          "id": "chatcmpl-tool-8d683ab598206161",
+          "id": "chatcmpl-tool-8b692fb81e01bea1",
           "type": "function",
           "function": {
             "name": "convert_units",
@@ -284,7 +284,7 @@
       "passed": true,
       "tool_calls": [
         {
-          "id": "chatcmpl-tool-9a0340f681f9948f",
+          "id": "chatcmpl-tool-a6d4a2d314875ec9",
           "type": "function",
           "function": {
             "name": "lookup_metric",
@@ -299,7 +299,7 @@
       "passed": true,
       "tool_calls": [
         {
-          "id": "chatcmpl-tool-bf04832925afdf26",
+          "id": "chatcmpl-tool-976cb3a710fd3caf",
           "type": "function",
           "function": {
             "name": "convert_units",
@@ -314,7 +314,7 @@
       "passed": true,
       "tool_calls": [
         {
-          "id": "chatcmpl-tool-9455f11059b83f59",
+          "id": "chatcmpl-tool-976237ffb7a5c07e",
           "type": "function",
           "function": {
             "name": "lookup_metric",
@@ -329,7 +329,7 @@
       "passed": true,
       "tool_calls": [
         {
-          "id": "chatcmpl-tool-a096abeb5b86c87d",
+          "id": "chatcmpl-tool-81722363ab4c6ded",
           "type": "function",
           "function": {
             "name": "convert_units",

@@ -1,8 +1,8 @@
 {
   "model": "lora_adapter",
-  "overall": 0.975,
+  "overall": 0.95,
   "by_axis": {
-    "math": 1.0,
+    "math": 0.9,
     "knowledge": 0.9,
     "instruction_following": 1.0,
     "tool_use": 1.0
@@ -36,7 +36,7 @@
       "id": "if_05",
       "axis": "instruction_following",
       "passed": true,
-      "output": "\n\n- Renewable power source derived from sunlight  \n- Converts sunlight into electricity without emitting harmful gases"
+      "output": "\n\n- Renewable power source derived from sunlight.  \n- Converts sunlight into electricity without needing fuel or emissions."
     },
     {
       "id": "if_06",
@@ -48,7 +48,7 @@
       "id": "if_07",
       "axis": "instruction_following",
       "passed": true,
-      "output": "\n\n1. Red  \n2. Blue  \n3. Green  \n4. Yellow"
+      "output": "\n\n1. Red  \n2. Blue  \n3. Green  \n4. Purple"
     },
     {
       "id": "if_08",
@@ -66,7 +66,7 @@
       "id": "if_10",
       "axis": "instruction_following",
       "passed": true,
-      "output": "\n\nThe study's findings are verifiable through peer-reviewed methods, ensuring transparency. All data points are verifiable, enhancing credibility and trust in scientific research."
+      "output": "\n\nScientific findings must be verifiable to ensure credibility, and only verifiable results can be trusted in peer-reviewed studies, emphasizing the importance of verification in research. (35 words)"
     },
     {
       "id": "know_01",
@@ -132,7 +132,7 @@
       "id": "math_01",
       "axis": "math",
       "passed": true,
-      "output": "\n\nTo solve the expression $ 37 \\times 24 - 118 $, we proceed step by step:\n\n---\n\n### Step 1: Multiply 37 by 24\n\nWe can break this down using the distributive property:\n\n$$\n37 \\times 24 = 37 \\times (20"
+      "output": "\n\n770"
     },
     {
       "id": "math_02",
@@ -144,7 +144,7 @@
       "id": "math_03",
       "axis": "math",
       "passed": true,
-      "output": "\n\nTo solve the equation $ 3x + 7 = 40 $, we aim to isolate the variable $ x $.\n\n---\n\n### Step 1: Eliminate the constant term on the left side\n\nWe subtract 7 from both sides of the equation to isolate "
+      "output": "\n\nTo solve the equation $ 3x + 7 = 40 $, we aim to isolate the variable $ x $.\n\n---\n\n### Step 1: Eliminate the constant term\nSubtract 7 from both sides of the equation to get rid of the constant on th"
     },
     {
       "id": "math_04",
@@ -156,19 +156,19 @@
       "id": "math_05",
       "axis": "math",
       "passed": true,
-      "output": "\n\nTo find the area of the rectangle, we begin with the given information:\n\n- **Perimeter (P)** = 54 cm  \n- **Width (w)** = 11 cm  \n- **Length (l)** = ?  \n- **Area (A)** = ?\n\n---\n\n### Step 1: Use the P"
+      "output": "\n\nTo find the area of the rectangle, we start with the given information:\n\n- **Perimeter (P)** = 54 cm  \n- **Width (w)** = 11 cm  \n- **Length (l)** = ?  \n- **Area (A)** = ?\n\n---\n\n### Step 1: Use the P"
     },
     {
       "id": "math_06",
       "axis": "math",
       "passed": true,
-      "output": "\n\n781"
+      "output": "\n\nTo solve the expression $ 2^{10} - 3^5 $, we proceed by evaluating each term separately and then performing the subtraction.\n\n---\n\n### Step 1: Calculate $ 2^{10} $\n\nWe know that:\n\n$$\n2^{10} = 2 \\tim"
     },
     {
       "id": "math_07",
       "axis": "math",
-      "passed": true,
-      "output": "\n\nTo determine the final price of the jacket after a 15% discount and then a 10% tax, we follow these steps:\n\n---\n\n### **Step 1: Apply the 15% Discount**\n\nThe original price of the jacket is **$240**."
+      "passed": false,
+      "output": ""
     },
     {
       "id": "math_08",
@@ -194,7 +194,7 @@
       "passed": true,
       "tool_calls": [
         {
-          "id": "chatcmpl-tool-b6e1da03f8e3656a",
+          "id": "chatcmpl-tool-83f83cd3c1e1ab77",
           "type": "function",
           "function": {
             "name": "lookup_metric",
@@ -209,7 +209,7 @@
       "passed": true,
       "tool_calls": [
         {
-          "id": "chatcmpl-tool-a4167e60ef3aa870",
+          "id": "chatcmpl-tool-920dcc14b7773340",
           "type": "function",
           "function": {
             "name": "convert_units",
@@ -224,7 +224,7 @@
       "passed": true,
       "tool_calls": [
         {
-          "id": "chatcmpl-tool-96d07ec51fca8685",
+          "id": "chatcmpl-tool-8d1d23a901ca2c8f",
           "type": "function",
           "function": {
             "name": "lookup_metric",
@@ -239,7 +239,7 @@
       "passed": true,
       "tool_calls": [
         {
-          "id": "chatcmpl-tool-89c9c8697b1f10d7",
+          "id": "chatcmpl-tool-a9f2ae42f6f62b5f",
           "type": "function",
           "function": {
             "name": "convert_units",
@@ -254,7 +254,7 @@
       "passed": true,
       "tool_calls": [
         {
-          "id": "chatcmpl-tool-b412f7d0603c1634",
+          "id": "chatcmpl-tool-9fe67149fbe48d56",
           "type": "function",
           "function": {
             "name": "lookup_metric",
@@ -269,7 +269,7 @@
       "passed": true,
       "tool_calls": [
         {
-          "id": "chatcmpl-tool-a9448b2256c38318",
+          "id": "chatcmpl-tool-842fa69bb4ad2858",
           "type": "function",
           "function": {
             "name": "convert_units",
@@ -284,7 +284,7 @@
       "passed": true,
       "tool_calls": [
         {
-          "id": "chatcmpl-tool-8915be07fd6d08bc",
+          "id": "chatcmpl-tool-b8bfd3b6048800f9",
           "type": "function",
           "function": {
             "name": "lookup_metric",
@@ -299,7 +299,7 @@
       "passed": true,
       "tool_calls": [
         {
-          "id": "chatcmpl-tool-8655c6eab5950952",
+          "id": "chatcmpl-tool-9de95c2bd74cb862",
           "type": "function",
           "function": {
             "name": "convert_units",
@@ -314,7 +314,7 @@
       "passed": true,
       "tool_calls": [
         {
-          "id": "chatcmpl-tool-b4574702460345a7",
+          "id": "chatcmpl-tool-b56d0d0c18abef6f",
           "type": "function",
           "function": {
             "name": "lookup_metric",
@@ -329,7 +329,7 @@
       "passed": true,
       "tool_calls": [
         {
-          "id": "chatcmpl-tool-815284e7945be8e2",
+          "id": "chatcmpl-tool-964a408aa937ed44",
           "type": "function",
           "function": {
             "name": "convert_units",
