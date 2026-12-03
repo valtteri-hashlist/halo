@@ -205,6 +205,14 @@ class LogprobScoringMixin(HiddenStateForwardMixin):
         finally:
             self._armed_completion_term = None
 
+    def _completion_term_hidden(
+        self, hidden: torch.Tensor, *, logits_to_keep: int, widths: list[int] | None
+    ) -> torch.Tensor:
+        """Hidden states handed to an armed :class:`CompletionTerm`. Defaults to the GRPO head's input; overridden by
+        :class:`SamplerReplayMixin` in ``final`` mode so self-distillation compares matched-precision student and
+        teacher states."""
+        return hidden
+
     @property
     def _trains_rows_densely(self) -> bool:
         """Whether the train-mode scoring forwards, the loss pass and its no-grad recompute, take the dense per-row
@@ -370,7 +378,9 @@ class LogprobScoringMixin(HiddenStateForwardMixin):
                 all_logps.append(logps)
                 all_entropies.append(entropies)
                 if term is not None:
-                    term_values.append(_completion_term_rows(term, head, inputs, rows, None))
+                    term_hidden = self._completion_term_hidden(hidden, logits_to_keep=logits_to_keep, widths=None)
+                    term_inputs = inputs if term_hidden is hidden else head.head_inputs(term_hidden)
+                    term_values.append(_completion_term_rows(term, head, term_inputs, rows, None))
                 continue
             # Dense rows: one sweep over every row's real completion tokens, the window's zero tail masked
             # downstream, so the head pays the rows' lengths, not the padded width, and runs once.
@@ -385,7 +395,9 @@ class LogprobScoringMixin(HiddenStateForwardMixin):
                 _completion_window(entropies.split(widths), logits_to_keep) if compute_entropy else None
             )
             if term is not None:
-                term_values.append(_completion_term_rows(term, head, inputs, rows, widths))
+                term_hidden = self._completion_term_hidden(hidden, logits_to_keep=logits_to_keep, widths=widths)
+                term_inputs = inputs if term_hidden is hidden else head.head_inputs(term_hidden)
+                term_values.append(_completion_term_rows(term, head, term_inputs, rows, widths))
 
         logps = torch.cat(all_logps, dim=0)
         entropies = torch.cat(all_entropies, dim=0) if compute_entropy else None

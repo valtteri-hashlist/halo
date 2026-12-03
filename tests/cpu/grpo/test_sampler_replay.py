@@ -726,5 +726,73 @@ def test_countdown_verifier_and_environment():
     assert env._grade_episode(traj).objective == 0.0
 
 
+def test_final_replay_decouples_completion_term_from_quantization_kl():
+    """Under ``final`` replay + self-distillation (e.g. Causal Env-SDPG), GRPO receives STE-replayed ``h_mu`` while the
+    completion term receives unreplayed ``h_pi`` so student-vs-teacher KL has zero quantization-mismatch floor."""
+    trainer = _tiny_causal_lm(num_layers=2, hidden_size=16, intermediate_size=32, seed=19)
+    trainer.train()
+    sampler = _clone_perturbed(trainer, noise_scale=0.25, seed=23)
+
+    p_len, c_len = 4, 5
+    gen = torch.Generator().manual_seed(29)
+    input_ids = torch.randint(1, VOCAB, (2, p_len + c_len), generator=gen)
+    attention_mask = torch.ones_like(input_ids)
+    _, h_final, _ = _capture_sampler_traces(sampler, input_ids, attention_mask)
+    recs = [
+        ReplayTurnRecord(prompt_len=p_len, completion_len=c_len, final=h_final[r, p_len - 1 : p_len - 1 + c_len])
+        for r in range(2)
+    ]
+    round_data = SamplerReplayRound(recs)
+
+    with torch.no_grad():
+        teacher_hidden = trainer.model(
+            input_ids=input_ids, attention_mask=attention_mask, use_cache=False
+        ).last_hidden_state[:, p_len - 1 : -1]
+        teacher_logp = F.log_softmax(trainer.lm_head(teacher_hidden), dim=-1)
+
+    injector = SamplerReplayInjector(trainer, SamplerReplayConfig(mode="final"))
+    spans = [(0, p_len + c_len), (0, p_len + c_len)]
+    injector.arm(
+        round_data,
+        [0, 1],
+        spans,
+        (2, c_len),
+        n_comps=[c_len, c_len],
+        packed=False,
+        dense=True,
+        batch_chunk_size=1,
+        device=input_ids.device,
+        capture_unreplayed_final=True,
+    )
+    replayed_rows = [
+        trainer.model(
+            input_ids=input_ids[i : i + 1], attention_mask=attention_mask[i : i + 1], use_cache=False
+        ).last_hidden_state[0, :-1, :][-c_len:, :]
+        for i in range(2)
+    ]
+    unreplayed_raw = injector.drain_unreplayed_final()
+    assert len(unreplayed_raw) == 2
+    unreplayed_hidden = torch.stack([u[0, :-1, :][-c_len:, :] for u in unreplayed_raw], dim=0)
+    replayed_hidden = torch.stack(replayed_rows, dim=0)
+
+    # Naive coupled KL(p(h_mu) || p(h_teacher)) has large non-zero quantization-mismatch floor;
+    # decoupled KL(p(h_pi) || p(h_teacher)) is identically zero when teacher == student.
+    coupled_logp = F.log_softmax(trainer.lm_head(replayed_hidden), dim=-1)
+    decoupled_logp = F.log_softmax(trainer.lm_head(unreplayed_hidden), dim=-1)
+    coupled_kl = (coupled_logp.exp() * (coupled_logp - teacher_logp)).sum(dim=-1).mean()
+    decoupled_kl = (decoupled_logp.exp() * (decoupled_logp - teacher_logp)).sum(dim=-1).mean()
+    assert coupled_kl.item() > 1e-4
+    assert decoupled_kl.item() == pytest.approx(0.0, abs=1e-6)
+
+    # Verify gradients flow through both replayed GRPO term and unreplayed completion term cleanly.
+    shifted_teacher = F.log_softmax(trainer.lm_head(teacher_hidden.detach() + 0.1), dim=-1)
+    opd = (decoupled_logp.exp() * (decoupled_logp - shifted_teacher)).sum(dim=-1).mean()
+    grpo = -coupled_logp.gather(-1, input_ids[:, p_len:].unsqueeze(-1)).mean()
+    (grpo + 0.15 * opd).backward()
+    assert any(p.grad is not None and p.grad.abs().max().item() > 0 for p in trainer.model.parameters())
+    injector.disarm()
+    injector.remove_hooks()
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-v"]))
