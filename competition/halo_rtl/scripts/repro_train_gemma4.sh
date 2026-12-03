@@ -4,8 +4,8 @@ set -euo pipefail
 # Self-contained single-node 4x GPU training launcher for Track ft-gemma (Gemma 4 26B-A4B LoRA r=64).
 # Usage: bash competition/halo_rtl/scripts/repro_train_gemma4.sh [config_yaml] [hf_dataset_file] [output_dir]
 
-CONFIG="${1:-competition/halo_rtl/configs/gemma4-26b-rtl-causal-sdpg.yaml}"
-DATASET_FILE="${2:-train_clean_v2_204.jsonl}"
+CONFIG="${1:-competition/halo_rtl/configs/gemma4-26b-rtl-causal-sdpg-turn-causal-324.yaml}"
+DATASET_FILE="${2:-train_clean_v3_324.jsonl}"
 OUTPUT_DIR="${3:-./outputs/ft-gemma}"
 HF_DATASET_REPO="${HF_DATASET_REPO:-valtteri-hashlist/halo-rtl-cleanroom}"
 MODEL="${MODEL:-google/gemma-4-26B-A4B-it}"
@@ -49,13 +49,13 @@ CUDA_VISIBLE_DEVICES=0 "$VLLM_PYTHON" -m vllm.entrypoints.openai.api_server \
   >"$DATA_DIR/vllm.log" 2>&1 &
 VLLM_PID=$!
 
-for _ in $(seq 1 180); do
-  if curl -sf http://127.0.0.1:8000/health >/dev/null 2>&1; then
+for _ in $(seq 1 300); do
+  if curl -sf --max-time 5 http://127.0.0.1:8000/health >/dev/null 2>&1; then
     break
   fi
   sleep 2
 done
-curl -sf http://127.0.0.1:8000/health >/dev/null
+curl -sf --max-time 5 http://127.0.0.1:8000/health >/dev/null
 
 TMP_CONFIG="$DATA_DIR/train_config.yaml"
 sed "s|/mnt/halo/rl_datasets/[^[:space:]]*|$LOCAL_DATASET|g" "$CONFIG" > "$TMP_CONFIG"
