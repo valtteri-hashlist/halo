@@ -1,0 +1,135 @@
+# Track ft-mistral Arm 2 (Masked Zero-Only Turn-Causal Env-SDPG): mistralai/Ministral-3-14B-Instruct-2512-BF16, LoRA r=64.
+# Controlled 1-variable ablation vs ministral3-14b-rtl-grpo-1bit.yaml on 324-row clean-room Halo-RTL curriculum,
+# testing Turn-Causal Env-SDPG out-of-sample in a second high dead-start regime (77.2% base 0/3 share).
+
+# --- Model ---
+model_name_or_path: mistralai/Ministral-3-14B-Instruct-2512-BF16
+use_liger_kernel: false
+attn_implementation: sdpa
+
+# --- Parallelism ---
+expert_parallel_size: 1
+fsdp_reshard_after_forward: true
+
+# --- LoRA (r=64, language_model projections only; excludes Pixtral vision tower and tied embed/head) ---
+use_peft: true
+lora_r: 64
+lora_alpha: 128
+lora_target_modules: '.*language_model\.layers\.\d+\.(self_attn\.(q_proj|k_proj|v_proj|o_proj)|mlp\.(gate_proj|up_proj|down_proj))'
+
+# --- Environment ---
+environment_type: halo_rtl
+max_turns: 10
+environment_kwargs:
+  eda_timeout_s: 20.0
+  lint_shaping_weight: 0.0
+  synth_shaping_weight: 0.0
+  submission_shaping_weight: 0.0
+
+# --- Rewards ---
+rewards:
+  - source: environment
+
+# --- Dataset (324 audited clean-room RTL tasks across 14 families, 0 overlap with eval/ood/fresh/set_g/set_q) ---
+dataset:
+- /mnt/halo/rl_datasets/train_clean_v3_324.jsonl
+prompt_field: prompt
+answer_field: answer
+context_fields:
+- module_name
+- testbench_sv
+- starter_code
+- family
+- mode
+- difficulty
+
+# --- Ray Workers ---
+rollout_actor_budget: 48
+max_concurrent_rollouts: 48
+
+# --- vLLM Server ---
+rollout_backend: vllm
+rollout_server_url: "http://127.0.0.1:8000"
+rollout_group_port: 51216
+rollout_connection_timeout: 300.0
+request_timeout: 300.0
+max_retries: 1
+episode_timeout: 900.0
+
+# --- Rollout Generation ---
+rollout_temperature: 1.0
+rollout_top_p: 1.0
+rollout_max_tokens: 4096
+rollout_max_episode_tokens: 24576
+enable_prefetch: true
+
+# --- Sequence Lengths ---
+max_prompt_length: null
+max_train_row_tokens: 16384
+
+# --- Causal Env-SDPG Objective (Turn-Level Causal Credit Attribution + Dead-Start-Only + Masking) ---
+use_env_sdpg: true
+sdpg_beta_base: 0.15
+sdpg_beta_warmup_steps: 5
+sdpg_loss: reverse_kl
+sdpg_temperature: 1.0
+sdpg_feedback_source: env_feedback
+sdpg_feedback_scope: next_edit
+sdpg_gate_mode: zero_only
+sdpg_rescue_degenerate_groups: true
+sdpg_max_feedback_chars: 2048
+sdpg_log_token_kl_diagnostics: true
+sdpg_exclude_tools:
+- run_lint
+- run_sim
+- run_synth
+- read_rtl
+- read_spec
+- submit_rtl
+sdpg_mask_control_tokens: true
+
+num_generations: 8
+use_chunked_grpo_logprobs: true
+loss_type: dapo
+beta: 0.0
+num_iterations: 1
+epsilon: 0.2
+isr_geo_band_min: 0.92
+isr_geo_band_max: 1.08
+isr_veto_min: 1.0e-4
+isr_opsm_delta: 0.08
+skip_update_masked_frac: 0.5
+scale_rewards_std_floor: 0.2
+scale_rewards: batch
+drop_degenerate_groups: true
+balance_token_mass: true
+top_entropy_quantile: 1.0
+mask_truncated_completions: false
+
+# --- Training ---
+per_device_train_batch_size: 1
+gradient_accumulation_steps: 16
+max_steps: 40
+learning_rate: 1.0e-05
+lr_scheduler_type: cosine
+warmup_steps: 5
+seed: 42
+
+# --- Optimization ---
+moe_balancing: none
+gradient_checkpointing: true
+gradient_checkpointing_kwargs:
+  use_reentrant: false
+fp32_grad_reduce: true
+
+# --- Output ---
+output_dir: /mnt/halo/rl_runs/ministral3-14b-rtl-causal-sdpg-turn-causal
+save_strategy: steps
+save_steps: 20
+save_total_limit: 4
+save_only_model: true
+
+# --- Logging ---
+logging_steps: 1
+logging_first_step: true
+report_to: ["none"]
