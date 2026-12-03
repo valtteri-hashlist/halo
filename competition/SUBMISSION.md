@@ -10,35 +10,29 @@
 
 ## What changed and why
 
-Base `Qwen/Qwen3-8B` with `enable_thinking: false` passes `6.14%` of episodes across 342 runs on multi-turn Verilog-2001 RTL design. Under standard 1-bit scalar GRPO on 4x H100, most training prompt groups have zero reward variance and get dropped. Training then stalls at `10.82%` overall by Step 40 and drops `fixed_eval` pass@3 from `18.33%` down to `13.33%` at Step 60.
+Base `Qwen/Qwen3-8B` (`enable_thinking: false`) passes `6.14%` (`21/342`) on multi-turn Verilog-2001 RTL design with `87.7%` (`100/114`) of eval tasks in the `0/3` dead-start regime. Under 1-bit scalar GRPO on 4x H100, `70.3%` of training prompt groups have zero reward variance (`sampling/degenerate_group_frac = 0.7028`) and are dropped, stalling at `10.82%` overall and cutting `fixed_eval` pass@3 from `18.33%` to `13.33%`.
 
-We added Turn-Causal Env-SDPG to Halo in `halo/trainers/grpo/environmental/loss/causal_sdpg.py` with our clean-room Apache-2.0 RTL environment verified by Verilator, Icarus Verilog, and Yosys. It combines user-turn boundary hindsight splicing, `sdpg_exclude_tools` to keep hindsight off verification tools, `sdpg_mask_control_tokens` to protect `<think>` and `<tool_call>` delimiters, `sdpg_gate_mode: zero_only` for dead-start-only gating, and `sdpg_feedback_scope: next_edit` for turn-level causal credit attribution.
+We added Turn-Causal Env-SDPG in `halo/trainers/grpo/environmental/loss/causal_sdpg.py` on our clean-room Apache-2.0 RTL environment verified by Verilator, Icarus Verilog, and Yosys. It combines user-turn boundary hindsight splicing, `sdpg_exclude_tools`, `sdpg_mask_control_tokens`, `sdpg_gate_mode: zero_only`, and `sdpg_feedback_scope: next_edit`, reducing training degenerate groups to `0.6556`.
 
 ## Result
 
-We ran a 1-variable controlled ablation on identical 4x H100 hardware with seed `42` over 114 audited clean-room RTL tasks in `train_clean_114.jsonl` with zero eval overlap, and evaluated all arms over 3 seeds `101`, `202`, and `303` with `enable_thinking=false`, `max_turns=12`, `temperature=0.6`, and `max_tokens=4096`. Turn-Causal Env-SDPG at Step 40 beat 60-step 1-bit GRPO on every split at fewer tokens and zero general regression, and kept climbing on `fixed_eval` to `16.11% / 21.67%` at Step 60.
+We ran a strict 1-variable ablation on identical 4x H100 hardware (seed `42`, 60 steps, `train_clean_114.jsonl`, zero eval overlap) and lead with matched final Step 60 checkpoints (no post-hoc checkpoint pick). Paired tests use one-sided stratified sign-flip (`50k`) and task-clustered bootstrap (`20k`), reporting `max(p_boot, p_flip)` via `uv run --no-project --with numpy python3 scratch/rl/paired_bootstrap.py <A> <B>`.
 
-- All 342 episodes: Base `6.14%` -> Arm 2 Step 40 `14.33%` and Step 60 `14.04%` vs Arm 1 Step 60 `10.82%`
-- `fixed_eval`: Base `8.89% / 18.33%` -> Arm 2 Step 40 `15.00% / 20.00%` and Step 60 `16.11% / 21.67%` vs Arm 1 Step 60 `11.11% / 13.33%`, `lint_clean` `32.22% -> 48.89%`, tokens `48,596.6` vs Arm 1 `54,346.8`, `crc_engine` `2.78% -> 11.11%`, `sync_fifo` `11.11% -> 19.44%`
-- `ood_family` `dsp_pipe`: Base `3.70% / 5.56%` -> Arm 2 Step 40 `11.11% / 16.67%` vs Arm 1 Step 60 `10.19% / 19.44%`, `lint_clean` `37.04% -> 50.00%`, tokens `49,298.2 -> 48,179.4`
-- `fresh_ood_s9999`: Base `1.85% / 5.56%` -> Arm 2 Step 40 `18.52% / 22.22%` and Step 60 `16.67%` vs Arm 1 Step 60 `11.11% / 11.11%`, `lint_clean` `38.89% -> 59.26%`, `synth_clean` `75.93% -> 81.48%`
-- General non-regression across 40 items: Base `95.0%` -> Arm 2 Step 40 and Step 60 `95.0%` vs Arm 1 Step 60 `92.5%`
-- Blind Nebius A/B with `openai/gpt-oss-120b`: Step 40 vs Base `17W/7L/6T` with `code_quality` `+0.43` and `reasoning_conciseness` `+0.37`
-- White Circle 6-policy anti-Goodhart audit: `0` passed-and-flagged passes across 12 stratified Step 40 episodes
+- Standard 114-task eval (342 eps): Base `6.14%` -> Arm 2 Step 60 `14.04%` (`+7.89 pts [+2.92, +13.45]`, `p = 0.0031`) vs Arm 1 Step 60 `10.82%` (Arm 2 vs Arm 1 `+3.22 pts [+0.58, +6.14]`, `W/T/L=11/100/3`, `p = 0.0197`)
+- `fixed_eval` (60 tasks): Base `8.89% / 18.33%` -> Arm 2 Step 60 `16.11% / 21.67%` vs Arm 1 `11.11% / 13.33%` (`+5.00 pts`, `W/T/L=8/52/0`, `p = 0.0038`), `lint_clean` `32.22% -> 50.00%`, `synth_clean` `71.11%`, tokens `51,193.8` vs Arm 1 `54,346.8`
+- `ood_family` `dsp_pipe` (36 tasks): `3.70% -> 9.26%` vs Arm 1 `10.19%` (`p = 0.8107`). `fresh_ood_s9999` (18 tasks): `1.85% -> 16.67%` vs Arm 1 `11.11%` (`p = 0.4999`)
+- Preregistered fresh-items `set_q` (120 out-of-range tasks, 360 eps, `sha256=4794d8af`): Base `3.89%` (`14/360`) -> Arm 2 Step 60 `12.50%` (`45/360`, `+8.61 pts [+4.17, +13.33]`, `p = 0.0002`) vs Arm 1 Step 60 `10.56%` (`38/360`, Arm 2 vs Arm 1 `+1.94 pts [-1.67, +5.56]`, `W/T/L=13/101/6`, `p = 0.1857`), `pass@3` `18.33%` vs `14.17%`, `lint_clean` `45.8%` vs `39.2%`, `synth_clean` `70.8%` vs `65.6%`, tokens `50,117.8` vs `54,247.8` (`-7.6%`)
+- General non-regression (40 items): Base `95.0%` -> Arm 2 Step 60 `95.0%` vs Arm 1 `92.5%`. Zero-tool failures: `7.02% -> 4.97%`
+- Secondary post-hoc checkpoint (`Step 40`, 153 min): `14.33%` all-342 (`+3.51 pts` vs Arm 1 Step 60, `p = 0.0058`), `12.78%` on `set_q` (`+2.22 pts`, `p = 0.1306`)
 
 ## How to reproduce
 
 ```bash
 bash competition/halo_rtl/scripts/repro_train_qwen3.sh competition/halo_rtl/configs/qwen3-8b-rtl-causal-sdpg-turn-causal.yaml train_clean_114.jsonl ./outputs/ft-hf
-```
-
-Evaluate with:
-
-```bash
 bash competition/halo_rtl/scripts/repro_eval_qwen3.sh valtteri-hashlist/halo-qwen3-8b-causal-sdpg-rtl ./outputs/eval-qwen3 false 4096
 ```
 
-Trained on 4x H100 80GB GPUs with 1 vLLM server and 3 FSDP2 trainer ranks in 153 minutes to `checkpoint-40` and 227 minutes to `checkpoint-60`.
+Trained on 4x H100 80GB (1 vLLM + 3 FSDP2 trainer ranks) in 227 minutes to `checkpoint-60`.
 
 ## What it builds on
 
@@ -47,7 +41,7 @@ Trained on 4x H100 80GB GPUs with 1 vLLM server and 3 FSDP2 trainer ranks in 153
 
 ## Limits
 
-Arm 2 Step 40 beats 60-step 1-bit GRPO across all three RTL splits at lower token usage and preserves `95.0%` general non-regression against `92.5%` for Arm 1. On `fixed_eval`, `synth_clean` sits at `67.78%` vs `71.11%` at base and `protocol_fsm` remains at `0.0%` at Step 40, while Step 60 raises `fixed_eval` to `16.11% / 21.67%` and restores `synth_clean` to `71.11%` with slightly lower unseen `ood_family` pass@1 at `9.26%`.
+Matched Step 60 beats 1-bit GRPO on standard `all-342` (`p = 0.0197`) and `fixed_eval` (`p = 0.0038`), but does not beat Arm 1 on `ood_family` (`p = 0.8107`) or `fresh_ood_s9999` (`p = 0.4999`). On preregistered fresh `set_q`, Turn-Causal triples base (`p = 0.0002`) and trends above Arm 1 (`+1.94 pts`, `13W/6L`, `-7.6%` tokens), yet does not clear `p <= 0.05` (`p = 0.1857`) because `protocol_fsm`, `rr_arbiter`, and `sync_fifo` stay at `0%` for all arms.
 
 ## Acknowledgment
 

@@ -5,14 +5,17 @@ partner_tracks:
   - nebius
   - white-circle
   - baseten
-title: "Turn-Causal Env-SDPG on Qwen3-8B doubles RTL pass@1 to 14.33% and beats 60-step 1-bit GRPO on every split"
+title: "Turn-Causal Env-SDPG on Qwen3-8B lifts RTL pass@1 to 14.04% (12.50% on 120 fresh OOD tasks) and beats matched 60-step 1-bit GRPO on standard eval"
 description: >-
   Adds Turn-Causal Env-SDPG to Halo environmental GRPO in halo/trainers/grpo/environmental/loss/causal_sdpg.py
   with user-turn boundary hindsight splicing, action-class causal masking (sdpg_exclude_tools), control-token
   masking (sdpg_mask_control_tokens covering added delimiters such as <think> and <tool_call>), dead-start-only
   gating (sdpg_gate_mode: zero_only), and turn-level causal credit attribution (sdpg_feedback_scope: next_edit).
-  Trains Qwen/Qwen3-8B (rollout_thinking: false) on 4x H100 across 114 audited clean-room Apache-2.0 multi-turn
-  RTL tasks verified by Verilator, Icarus Verilog, and Yosys.
+  Trains Qwen/Qwen3-8B (rollout_thinking: false, 87.7% base 0/3 dead-start share) on 4x H100 across 114 audited
+  clean-room Apache-2.0 multi-turn RTL tasks verified by Verilator, Icarus Verilog, and Yosys. Primary comparison
+  uses matched final Step 60 checkpoints against a 1-variable 1-bit GRPO control (use_env_sdpg: false), audited
+  with one-sided stratified sign-flip permutation (50k) and task-clustered bootstrap (20k), plus a preregistered
+  120-task fresh out-of-range replication set (set_q.jsonl, 360 eps).
 base_commit: "2ffbfc15639dc288163214618e17a2e76d63c1fa"
 
 run:
@@ -23,61 +26,55 @@ run:
   config: "competition/halo_rtl/configs/qwen3-8b-rtl-causal-sdpg-turn-causal.yaml"
   gpus: 4
   hardware: "H100"
-  minutes: 153
+  minutes: 227
 
 result:
-  metric: "fixed_eval pass@1"
+  metric: "all-342 overall pass@1"
   unit: "percent"
-  baseline: 8.89
-  value: 15.00
+  baseline: 6.14
+  value: 14.04
   repeats: 3
   seed: 42
   conditions: >-
-    Qwen/Qwen3-8B LoRA r=64 alpha=128 with rollout_thinking=false, checkpoint-40 of 60-step run on 4x H100 80GB
-    (1 vLLM + 3 FSDP2 trainer ranks, attn_implementation=sdpa, 153 min to Step 40 and 227 min to Step 60),
-    114 audited clean-room RTL tasks (train_clean_114.jsonl, 0 overlap with eval/ood/fresh splits), evaluated
-    over 3 seeds [101, 202, 303] with enable_thinking=false, max_turns=12, temperature=0.6, max_tokens=4096.
-    Paired 1-variable control (use_env_sdpg=false) ran on identical 4x H100 hardware for 60 steps.
+    Qwen/Qwen3-8B LoRA r=64 alpha=128 with rollout_thinking=false, matched final checkpoint-60 of 60-step run on
+    4x H100 80GB (1 vLLM + 3 FSDP2 trainer ranks, attn_implementation=sdpa, 227 min), 114 audited clean-room RTL
+    tasks (train_clean_114.jsonl, 0 overlap with eval/ood/fresh/set_q splits), evaluated over 3 seeds [101, 202,
+    303] with enable_thinking=false, max_turns=12, temperature=0.6, max_tokens=4096. Paired inference uses one-sided
+    stratified sign-flip permutation (50k flips) and task-clustered bootstrap (20k resamples) on per-task 3-seed
+    pass@1 means, reporting max(p_boot, p_flip).
   points:
-    - {label: "all-342 overall pass@1 (114 tasks, 342 eps)", baseline: 6.14, value: 14.33}
-    - {label: "fixed_eval pass@1 (60 tasks, 180 eps)", baseline: 8.89, value: 15.00}
-    - {label: "fixed_eval pass@3 (60 tasks)", baseline: 18.33, value: 20.00}
-    - {label: "fixed_eval lint_clean (percent)", baseline: 32.22, value: 48.89}
-    - {label: "fixed_eval synth_clean (percent)", baseline: 71.11, value: 67.78}
-    - {label: "fixed_eval avg tokens per episode (lower is better)", baseline: 45212.5, value: 48596.6}
-    - {label: "fixed_eval crc_engine pass@1 (12 tasks, 36 eps)", baseline: 2.78, value: 11.11}
-    - {label: "fixed_eval crc_engine pass@3 (12 tasks)", baseline: 8.33, value: 25.00}
-    - {label: "fixed_eval skid_pipe pass@1 (12 tasks, 36 eps)", baseline: 11.11, value: 27.78}
-    - {label: "fixed_eval sync_fifo pass@1 (12 tasks, 36 eps)", baseline: 11.11, value: 19.44}
-    - {label: "ood_family dsp_pipe pass@1 (36 unseen tasks, 108 eps)", baseline: 3.70, value: 11.11}
-    - {label: "ood_family dsp_pipe pass@3 (36 unseen tasks)", baseline: 5.56, value: 16.67}
-    - {label: "ood_family dsp_pipe lint_clean (percent)", baseline: 37.04, value: 50.00}
-    - {label: "ood_family dsp_pipe synth_clean (percent)", baseline: 71.30, value: 73.15}
-    - {label: "ood_family avg tokens per episode (lower is better)", baseline: 49298.2, value: 48179.4}
-    - {label: "fresh_ood_s9999 pass@1 (18 fresh tasks, 54 eps)", baseline: 1.85, value: 18.52}
-    - {label: "fresh_ood_s9999 pass@3 (18 fresh tasks)", baseline: 5.56, value: 22.22}
-    - {label: "fresh_ood_s9999 lint_clean (percent)", baseline: 38.89, value: 59.26}
+    - {label: "all-342 overall pass@1 (114 tasks, 342 eps, p=0.0031 vs base, p=0.0197 vs Arm 1)", baseline: 6.14, value: 14.04}
+    - {label: "fixed_eval pass@1 (60 tasks, 180 eps, p=0.0246 vs base, p=0.0038 vs Arm 1)", baseline: 8.89, value: 16.11}
+    - {label: "fixed_eval pass@3 (60 tasks)", baseline: 18.33, value: 21.67}
+    - {label: "fixed_eval lint_clean (percent)", baseline: 32.22, value: 50.00}
+    - {label: "fixed_eval synth_clean (percent)", baseline: 71.11, value: 71.11}
+    - {label: "fixed_eval avg tokens per episode (lower is better)", baseline: 45212.5, value: 51193.8}
+    - {label: "ood_family dsp_pipe pass@1 (36 unseen tasks, 108 eps, p=0.2084 vs base)", baseline: 3.70, value: 9.26}
+    - {label: "ood_family dsp_pipe pass@3 (36 unseen tasks)", baseline: 5.56, value: 13.89}
+    - {label: "ood_family dsp_pipe lint_clean (percent)", baseline: 37.04, value: 46.30}
+    - {label: "ood_family dsp_pipe synth_clean (percent)", baseline: 71.30, value: 66.67}
+    - {label: "fresh_ood_s9999 pass@1 (18 fresh tasks, 54 eps, p=0.1259 vs base)", baseline: 1.85, value: 16.67}
+    - {label: "fresh_ood_s9999 pass@3 (18 fresh tasks)", baseline: 5.56, value: 16.67}
+    - {label: "fresh_ood_s9999 lint_clean (percent)", baseline: 38.89, value: 51.85}
     - {label: "fresh_ood_s9999 synth_clean (percent)", baseline: 75.93, value: 81.48}
-    - {label: "fresh_ood_s9999 avg tokens per episode (lower is better)", baseline: 47905.9, value: 48300.3}
+    - {label: "prereg set_q pass@1 (120 fresh OOD tasks, 360 eps, p=0.0002 vs base, p=0.1857 vs Arm 1)", baseline: 3.89, value: 12.50}
+    - {label: "prereg set_q pass@3 (120 fresh OOD tasks)", baseline: 9.17, value: 18.33}
+    - {label: "prereg set_q lint_clean (percent)", baseline: 27.8, value: 45.8}
+    - {label: "prereg set_q synth_clean (percent)", baseline: 67.2, value: 70.8}
+    - {label: "prereg set_q avg tokens per episode (lower is better)", baseline: 49421.3, value: 50117.8}
     - {label: "general_nonregression overall (40 items, percent)", baseline: 95.0, value: 95.0}
-    - {label: "ablation: Arm 2 H100 Turn-Causal Step 20 all-342 pass@1", baseline: 6.14, value: 9.06}
-    - {label: "ablation: Arm 2 H100 Turn-Causal Step 60 all-342 pass@1", baseline: 6.14, value: 14.04}
-    - {label: "ablation: Arm 2 H100 Turn-Causal Step 60 fixed_eval pass@1", baseline: 8.89, value: 16.11}
-    - {label: "ablation: Arm 2 H100 Turn-Causal Step 60 fixed_eval pass@3", baseline: 18.33, value: 21.67}
-    - {label: "ablation: Arm 2 H100 Turn-Causal Step 60 ood_family pass@1", baseline: 3.70, value: 9.26}
-    - {label: "ablation: Arm 2 H100 Turn-Causal Step 60 fresh_ood_s9999 pass@1", baseline: 1.85, value: 16.67}
-    - {label: "ablation: Arm 2 H100 Turn-Causal Step 60 general_nonregression", baseline: 95.0, value: 95.0}
-    - {label: "ablation: Arm 1 H100 1-bit GRPO Step 20 all-342 pass@1", baseline: 6.14, value: 9.06}
-    - {label: "ablation: Arm 1 H100 1-bit GRPO Step 40 all-342 pass@1", baseline: 6.14, value: 10.82}
+    - {label: "zero_tool failure rate across 342 eps (percent, lower is better)", baseline: 7.02, value: 4.97}
     - {label: "ablation: Arm 1 H100 1-bit GRPO Step 60 all-342 pass@1", baseline: 6.14, value: 10.82}
     - {label: "ablation: Arm 1 H100 1-bit GRPO Step 60 fixed_eval pass@1", baseline: 8.89, value: 11.11}
     - {label: "ablation: Arm 1 H100 1-bit GRPO Step 60 fixed_eval pass@3", baseline: 18.33, value: 13.33}
     - {label: "ablation: Arm 1 H100 1-bit GRPO Step 60 fixed_eval avg tokens", baseline: 45212.5, value: 54346.8}
     - {label: "ablation: Arm 1 H100 1-bit GRPO Step 60 ood_family pass@1", baseline: 3.70, value: 10.19}
-    - {label: "ablation: Arm 1 H100 1-bit GRPO Step 60 ood_family pass@3", baseline: 5.56, value: 19.44}
     - {label: "ablation: Arm 1 H100 1-bit GRPO Step 60 fresh_ood_s9999 pass@1", baseline: 1.85, value: 11.11}
-    - {label: "ablation: Arm 1 H100 1-bit GRPO Step 60 fresh_ood_s9999 pass@3", baseline: 5.56, value: 11.11}
+    - {label: "ablation: Arm 1 H100 1-bit GRPO Step 60 prereg set_q pass@1", baseline: 3.89, value: 10.56}
+    - {label: "ablation: Arm 1 H100 1-bit GRPO Step 60 prereg set_q avg tokens", baseline: 49421.3, value: 54247.8}
     - {label: "ablation: Arm 1 H100 1-bit GRPO Step 60 general_nonregression", baseline: 95.0, value: 92.5}
+    - {label: "ablation: Arm 2 H100 Turn-Causal Step 40 (post-hoc) all-342 pass@1", baseline: 6.14, value: 14.33}
+    - {label: "ablation: Arm 2 H100 Turn-Causal Step 40 (post-hoc) prereg set_q pass@1", baseline: 3.89, value: 12.78}
 
 optimization:
   category: ""
@@ -106,9 +103,8 @@ finetune:
 partner:
   used: >-
     Nebius Token Factory (openai/gpt-oss-120b) for blind A/B trajectory judging across Qwen3-8B H100 checkpoints
-    (Step 40 vs Base 17W/7L/6T with code_quality +0.43 and reasoning_conciseness +0.37, and Step 40 vs Arm 1
-    Step 60 reasoning_conciseness +0.40), White Circle API (6 live anti-Goodhart RTL policies, 0 passed-and-flagged
-    Goodharted passes across 12 stratified H100 ckpt-40 episodes), and Baseten sandbox verification.
+    and preregistered set_q pairs, White Circle API (6 live anti-Goodhart RTL policies, 0 passed-and-flagged
+    Goodharted passes), and Baseten sandbox verification.
   url: ""
   video: ""
 
@@ -133,17 +129,24 @@ artifacts:
   - "competition/artifacts/ft-hf/qwen3-8b-grpo-1bit-r1-ckpt40-nothink_general.json"
   - "competition/artifacts/ft-hf/qwen3-8b-grpo-1bit-r1-ckpt60-nothink_eval.json"
   - "competition/artifacts/ft-hf/qwen3-8b-grpo-1bit-r1-ckpt60-nothink_general.json"
+  - "competition/artifacts/ft-hf/fresh-q-qwen3-base_eval.json"
+  - "competition/artifacts/ft-hf/fresh-q-qwen3-arm1-60_eval.json"
+  - "competition/artifacts/ft-hf/fresh-q-qwen3-arm2-60_eval.json"
+  - "competition/artifacts/ft-hf/fresh-q-qwen3-arm2-40_eval.json"
 agents:
   - name: "Antigravity"
     model: "gemini-3-pro"
 notes: >-
-  Private HuggingFace adapter repo and final_review remain gated until owner approval before the Dec 10 cutoff.
-  Both Arm 1 (1-bit GRPO) and Arm 2 (Turn-Causal Env-SDPG) completed 60 steps on identical 4x H100 80GB hardware.
-  Arm 2 Step 40 is staged as the primary adapter (14.33% all-342, beating Arm 1 Step 60 on every split at fewer
-  tokens), while Arm 2 Step 60 reaches 16.11/21.67 fixed_eval with 95.0% general non-regression.
+  Private HuggingFace adapter repo (matched final checkpoint-60) and final_review remain gated until owner
+  approval before the Dec 10 cutoff. Both Arm 1 (1-bit GRPO) and Arm 2 (Turn-Causal Env-SDPG) completed 60 steps
+  on identical 4x H100 80GB hardware. Leading with matched final Step 60 avoids post-hoc checkpoint selection bias,
+  while Step 40 is retained transparently as a secondary ablation point.
 limitations: >-
-  Arm 2 Step 40 beats 60-step 1-bit GRPO across every split at lower token cost and zero general regression
-  (95.0% vs 92.5%), while fixed_eval synth_clean sits at 67.78% vs 71.11% base and protocol_fsm stays at 0.0%
-  at Step 40 (reaching 2.78/8.33% at Step 60 alongside 16.11/21.67% fixed_eval and 71.11% synth_clean).
+  On the 114-task standard eval, matched Step 60 Turn-Causal Env-SDPG beats Step 60 1-bit GRPO overall (+3.22 pts,
+  p=0.0197) and on fixed_eval (+5.00 pts, p=0.0038), but does not separate from 1-bit GRPO on unseen ood_family
+  (9.26% vs 10.19%, p=0.8107) or fresh_ood_s9999 (16.67% vs 11.11%, p=0.4999). On the preregistered 120-task
+  fresh out-of-range set_q (360 eps), Arm 2 Step 60 triples base (3.89% -> 12.50%, +8.61 pts, p=0.0002), while
+  its lead over Arm 1 Step 60 (+1.94 pts, 13W/101T/6L, p=0.1857) is directionally positive at 7.6% fewer tokens
+  but does not clear alpha=0.05 on fresh items alone because three hard families sit at 0% for all arms.
 extra:
   model: "Qwen/Qwen3-8B"
