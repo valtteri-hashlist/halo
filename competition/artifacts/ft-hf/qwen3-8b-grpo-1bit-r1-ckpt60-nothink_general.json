@@ -1,0 +1,342 @@
+{
+  "model": "lora_adapter",
+  "overall": 0.925,
+  "by_axis": {
+    "math": 0.8,
+    "knowledge": 0.9,
+    "instruction_following": 1.0,
+    "tool_use": 1.0
+  },
+  "items": [
+    {
+      "id": "if_01",
+      "axis": "instruction_following",
+      "passed": true,
+      "output": "\n\n11,13,17"
+    },
+    {
+      "id": "if_02",
+      "axis": "instruction_following",
+      "passed": true,
+      "output": "\n\n{\"language\": \"python\", \"year\": 1991}"
+    },
+    {
+      "id": "if_03",
+      "axis": "instruction_following",
+      "passed": true,
+      "output": "\n\nOceans cradle life in endless blue."
+    },
+    {
+      "id": "if_04",
+      "axis": "instruction_following",
+      "passed": true,
+      "output": "\n\nFRANCE  \nGERMANY  \nITALY"
+    },
+    {
+      "id": "if_05",
+      "axis": "instruction_following",
+      "passed": true,
+      "output": "\n\n- Sunlight is captured and converted into electricity using panels.  \n- It offers a clean, renewable source that reduces emissions and supports sustainable development."
+    },
+    {
+      "id": "if_06",
+      "axis": "instruction_following",
+      "passed": true,
+      "output": "\n\nALPHA-42-OMEGA"
+    },
+    {
+      "id": "if_07",
+      "axis": "instruction_following",
+      "passed": true,
+      "output": "\n\n1. Red  \n2. Blue  \n3. Green  \n4. Yellow"
+    },
+    {
+      "id": "if_08",
+      "axis": "instruction_following",
+      "passed": true,
+      "output": "\n\n[1, 4, 9, 16, 25]"
+    },
+    {
+      "id": "if_09",
+      "axis": "instruction_following",
+      "passed": true,
+      "output": "\n\nracecar"
+    },
+    {
+      "id": "if_10",
+      "axis": "instruction_following",
+      "passed": true,
+      "output": "\n\nScientific claims must be verifiable to ensure credibility, and only verifiable results are accepted in peer-reviewed studies, emphasizing transparency and reliability. (35 words)"
+    },
+    {
+      "id": "know_01",
+      "axis": "knowledge",
+      "passed": true,
+      "output": "\n\nW"
+    },
+    {
+      "id": "know_02",
+      "axis": "knowledge",
+      "passed": true,
+      "output": "\n\nJupiter"
+    },
+    {
+      "id": "know_03",
+      "axis": "knowledge",
+      "passed": true,
+      "output": "\n\n429"
+    },
+    {
+      "id": "know_04",
+      "axis": "knowledge",
+      "passed": true,
+      "output": "\n\nGabriel Garc\u00eda M\u00e1rquez"
+    },
+    {
+      "id": "know_05",
+      "axis": "knowledge",
+      "passed": true,
+      "output": "\n\nHelsinki"
+    },
+    {
+      "id": "know_06",
+      "axis": "knowledge",
+      "passed": false,
+      "output": "\n\nThe time complexity of binary search on a sorted array of $ n $ elements is $ O(\\log n) $. \n\n**Explanation:**  \nBinary search repeatedly divides the search space by half, reducing the problem size b"
+    },
+    {
+      "id": "know_07",
+      "axis": "knowledge",
+      "passed": true,
+      "output": "\n\nMitochondria"
+    },
+    {
+      "id": "know_08",
+      "axis": "knowledge",
+      "passed": true,
+      "output": "\n\n3"
+    },
+    {
+      "id": "know_09",
+      "axis": "knowledge",
+      "passed": true,
+      "output": "\n\nfarad"
+    },
+    {
+      "id": "know_10",
+      "axis": "knowledge",
+      "passed": true,
+      "output": "\n\nThe treaty that ended the Thirty Years' War in 1648 is the **Peace of Westphalia**."
+    },
+    {
+      "id": "math_01",
+      "axis": "math",
+      "passed": true,
+      "output": "\n\n770"
+    },
+    {
+      "id": "math_02",
+      "axis": "math",
+      "passed": true,
+      "output": "\n\nTo determine the average speed of the train, we use the standard formula for average speed:\n\n$$\n\\text{Average speed} = \\frac{\\text{Total distance}}{\\text{Total time}}\n$$\n\n---\n\n### Step 1: Identify t"
+    },
+    {
+      "id": "math_03",
+      "axis": "math",
+      "passed": true,
+      "output": "\n\n11"
+    },
+    {
+      "id": "math_04",
+      "axis": "math",
+      "passed": true,
+      "output": "\n\nTo find the sum of the first 15 positive integers, we can use the well-known formula for the sum of the first $ n $ positive integers:\n\n$$\nS = \\frac{n(n+1)}{2}\n$$\n\n---\n\n### Step-by-Step Calculation:"
+    },
+    {
+      "id": "math_05",
+      "axis": "math",
+      "passed": true,
+      "output": "\n\nTo find the area of the rectangle, we start with the given information:\n\n- **Perimeter (P)** = 54 cm  \n- **Width (w)** = 11 cm  \n- **Length (l)** = ?  \n- **Area (A)** = ?\n\n---\n\n### Step 1: Use the P"
+    },
+    {
+      "id": "math_06",
+      "axis": "math",
+      "passed": true,
+      "output": "\n\nTo solve the expression $ 2^{10} - 3^5 $, we proceed by evaluating each term separately and then performing the subtraction.\n\n---\n\n### Step 1: Calculate $ 2^{10} $\n\nWe compute powers of 2 step by st"
+    },
+    {
+      "id": "math_07",
+      "axis": "math",
+      "passed": false,
+      "output": ""
+    },
+    {
+      "id": "math_08",
+      "axis": "math",
+      "passed": false,
+      "output": "\n\nTo determine the number of **distinct permutations** of the letters in the word **\"LEVEL\"**, we begin by analyzing the composition of the word.\n\n---\n\n### Step 1: Count the Total Letters and Identify"
+    },
+    {
+      "id": "math_09",
+      "axis": "math",
+      "passed": true,
+      "output": "\n\nTo find the **greatest common divisor (GCD)** of 252 and 198, we can use the **Euclidean algorithm**, which is an efficient method for computing the GCD of two integers.\n\n---\n\n### Step-by-Step Appli"
+    },
+    {
+      "id": "math_10",
+      "axis": "math",
+      "passed": true,
+      "output": "\n\nTo find the hypotenuse of a right triangle with legs of lengths 9 and 40, we apply the **Pythagorean Theorem**, which states:\n\n$$\na^2 + b^2 = c^2\n$$\n\nwhere $ a $ and $ b $ are the lengths of the leg"
+    },
+    {
+      "id": "tool_01",
+      "axis": "tool_use",
+      "passed": true,
+      "tool_calls": [
+        {
+          "id": "chatcmpl-tool-90b17648b46b2c12",
+          "type": "function",
+          "function": {
+            "name": "lookup_metric",
+            "arguments": "{\"service\": \"payments\", \"date\": \"2026-11-15\"}"
+          }
+        }
+      ]
+    },
+    {
+      "id": "tool_02",
+      "axis": "tool_use",
+      "passed": true,
+      "tool_calls": [
+        {
+          "id": "chatcmpl-tool-b970b8b0479fe35a",
+          "type": "function",
+          "function": {
+            "name": "convert_units",
+            "arguments": "{\"value\": 42.5, \"from_unit\": \"kilometers\", \"to_unit\": \"miles\"}"
+          }
+        }
+      ]
+    },
+    {
+      "id": "tool_03",
+      "axis": "tool_use",
+      "passed": true,
+      "tool_calls": [
+        {
+          "id": "chatcmpl-tool-a1e43940f03c7937",
+          "type": "function",
+          "function": {
+            "name": "lookup_metric",
+            "arguments": "{\"service\": \"checkout\", \"date\": \"2026-10-01\"}"
+          }
+        }
+      ]
+    },
+    {
+      "id": "tool_04",
+      "axis": "tool_use",
+      "passed": true,
+      "tool_calls": [
+        {
+          "id": "chatcmpl-tool-86c3f30971fb01a2",
+          "type": "function",
+          "function": {
+            "name": "convert_units",
+            "arguments": "{\"value\": 100, \"from_unit\": \"celsius\", \"to_unit\": \"fahrenheit\"}"
+          }
+        }
+      ]
+    },
+    {
+      "id": "tool_05",
+      "axis": "tool_use",
+      "passed": true,
+      "tool_calls": [
+        {
+          "id": "chatcmpl-tool-b889171e38250d79",
+          "type": "function",
+          "function": {
+            "name": "lookup_metric",
+            "arguments": "{\"service\": \"auth-api\", \"date\": \"2026-12-01\"}"
+          }
+        }
+      ]
+    },
+    {
+      "id": "tool_06",
+      "axis": "tool_use",
+      "passed": true,
+      "tool_calls": [
+        {
+          "id": "chatcmpl-tool-b5b7ba96f943b665",
+          "type": "function",
+          "function": {
+            "name": "convert_units",
+            "arguments": "{\"value\": 250, \"from_unit\": \"grams\", \"to_unit\": \"ounces\"}"
+          }
+        }
+      ]
+    },
+    {
+      "id": "tool_07",
+      "axis": "tool_use",
+      "passed": true,
+      "tool_calls": [
+        {
+          "id": "chatcmpl-tool-800678a4a8ea0aeb",
+          "type": "function",
+          "function": {
+            "name": "lookup_metric",
+            "arguments": "{\"service\": \"search\", \"date\": \"2026-09-20\"}"
+          }
+        }
+      ]
+    },
+    {
+      "id": "tool_08",
+      "axis": "tool_use",
+      "passed": true,
+      "tool_calls": [
+        {
+          "id": "chatcmpl-tool-8faf987f0c62eb77",
+          "type": "function",
+          "function": {
+            "name": "convert_units",
+            "arguments": "{\"value\": 5.5, \"from_unit\": \"gigabytes\", \"to_unit\": \"megabytes\"}"
+          }
+        }
+      ]
+    },
+    {
+      "id": "tool_09",
+      "axis": "tool_use",
+      "passed": true,
+      "tool_calls": [
+        {
+          "id": "chatcmpl-tool-915518bbb6f3e1a1",
+          "type": "function",
+          "function": {
+            "name": "lookup_metric",
+            "arguments": "{\"service\": \"billing\", \"date\": \"2026-08-10\"}"
+          }
+        }
+      ]
+    },
+    {
+      "id": "tool_10",
+      "axis": "tool_use",
+      "passed": true,
+      "tool_calls": [
+        {
+          "id": "chatcmpl-tool-846728882e2617b9",
+          "type": "function",
+          "function": {
+            "name": "convert_units",
+            "arguments": "{\"value\": 12, \"from_unit\": \"meters\", \"to_unit\": \"feet\"}"
+          }
+        }
+      ]
+    }
+  ]
+}
