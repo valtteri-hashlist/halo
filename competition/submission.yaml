@@ -69,6 +69,9 @@ result:
     - {label: "ablation: Arm 1 1-bit GRPO Step 60 fixed_eval pass@1", baseline: 8.89, value: 11.11}
     - {label: "ablation: Arm 1 1-bit GRPO Step 60 fixed_eval pass@3", baseline: 18.33, value: 13.33}
     - {label: "ablation: Arm 1 1-bit GRPO Step 60 ood_family pass@1", baseline: 3.70, value: 10.19}
+    - {label: "ablation: Arm 1 1-bit GRPO Step 60 ood_family pass@3", baseline: 5.56, value: 19.44}
+    - {label: "ablation: Arm 1 1-bit GRPO Step 60 fresh_ood_s9999 pass@1", baseline: 1.85, value: 11.11}
+    - {label: "ablation: Arm 1 1-bit GRPO Step 60 fresh_ood_s9999 pass@3", baseline: 5.56, value: 11.11}
     - {label: "ablation: Arm 1 1-bit GRPO Step 60 general_nonregression", baseline: 95.0, value: 92.5}
 
 optimization:
@@ -86,9 +89,9 @@ finetune:
     competition/halo_rtl/configs/qwen3-8b-rtl-causal-sdpg-turn-causal.yaml
     train_clean_114.jsonl ./outputs/ft-hf
   dataset: "https://huggingface.co/datasets/valtteri-hashlist/halo-rtl-cleanroom"
-  dataset_code: "competition/halo_rtl/halo_rtl/tasks.py"
+  dataset_code: "competition/halo_rtl/halo_rtl/generator.py"
   generated_with:
-    - "clean-room procedural RTL generator (competition/halo_rtl/halo_rtl/tasks.py) verified by Verilator 5.020, Icarus Verilog 12.0, and Yosys 0.33"
+    - "clean-room procedural RTL generator (competition/halo_rtl/halo_rtl/generator.py) verified by Verilator 5.020, Icarus Verilog 12.0, and Yosys 0.33"
   eval_command: >-
     bash competition/halo_rtl/scripts/repro_eval_qwen3.sh
     valtteri-hashlist/halo-qwen3-8b-causal-sdpg-rtl ./outputs/eval-qwen3 false 4096
