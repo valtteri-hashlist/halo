@@ -43,6 +43,10 @@ def pass_at_k(n: int, c: int, k: int) -> float:
     return 1.0 - math.comb(n - c, k) / math.comb(n, k)
 
 
+class ContextLengthExceededError(RuntimeError):
+    """Raised when the OpenAI-compatible server rejects a turn prompt above max_model_len."""
+
+
 def _call_openai_chat(
     *,
     base_url: str,
@@ -78,6 +82,8 @@ def _call_openai_chat(
             return json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
         err_body = exc.read().decode("utf-8", errors="replace")[:1000]
+        if exc.code == 400 and "maximum context length" in err_body.lower():
+            raise ContextLengthExceededError(err_body) from exc
         raise RuntimeError(f"HTTP {exc.code} from {url}: {err_body}") from exc
 
 
@@ -108,6 +114,7 @@ def run_episode(
     completion_tokens = 0
     tool_calls_count = 0
     turns_used = 0
+    context_exceeded = False
     t0 = time.monotonic()
     recorded_messages: list[dict[str, Any]] | None = None
 
@@ -137,18 +144,22 @@ def run_episode(
             recorded_messages = messages
             for turn in range(max_turns):
                 turns_used = turn + 1
-                resp = _call_openai_chat(
-                    base_url=base_url,
-                    api_key=api_key,
-                    model=model,
-                    messages=messages,
-                    tools=RTL_TOOLS_OPENAI_SCHEMA,
-                    temperature=temperature,
-                    seed=seed,
-                    max_tokens=max_tokens,
-                    timeout_s=timeout_s,
-                    extra_body=extra_body,
-                )
+                try:
+                    resp = _call_openai_chat(
+                        base_url=base_url,
+                        api_key=api_key,
+                        model=model,
+                        messages=messages,
+                        tools=RTL_TOOLS_OPENAI_SCHEMA,
+                        temperature=temperature,
+                        seed=seed,
+                        max_tokens=max_tokens,
+                        timeout_s=timeout_s,
+                        extra_body=extra_body,
+                    )
+                except ContextLengthExceededError:
+                    context_exceeded = True
+                    break
                 usage = resp.get("usage") or {}
                 prompt_tokens += int(usage.get("prompt_tokens", 0))
                 completion_tokens += int(usage.get("completion_tokens", 0))
@@ -199,6 +210,7 @@ def run_episode(
             "sim_passed": report.sim.passed,
             "synth_clean": report.synth.passed,
             "submitted": ws.submitted,
+            "context_exceeded": context_exceeded,
             "turns": turns_used,
             "tool_calls": tool_calls_count,
             "prompt_tokens": prompt_tokens,
