@@ -5,15 +5,16 @@ partner_tracks:
   - nebius
   - white-circle
   - baseten
-title: "Turn-Causal Env-SDPG on Ministral-3-14B lifts multi-turn RTL pass@1 from 11.70% to 25.73% with 16.6% fewer tokens"
+title: "Turn-Causal Env-SDPG on Ministral-3-14B lifts multi-turn RTL pass@1 from 9.65% to 25.73% with 16.5% fewer tokens"
 description: >-
   Trains mistralai/Ministral-3-14B-Instruct-2512-BF16 (LoRA r=64 on the language-model projections, full-weight
   NCCL sync into vLLM) with Turn-Causal Env-SDPG from halo/trainers/grpo/environmental/loss/causal_sdpg.py on 324
   audited clean-room Apache-2.0 multi-turn Verilog-2001 tasks verified by Verilator, Icarus Verilog, and Yosys. Base
-  Ministral-3-14B has 77.2% of eval tasks in the 0/3 dead-start regime. A preregistered 1-variable control
-  (use_env_sdpg: false) ran on identical 4x H100 hardware, seed, data, and steps. Paired inference uses one-sided
-  stratified sign-flip permutation (50k) and task-clustered bootstrap (20k), reporting max(p_boot, p_flip), plus a
-  preregistered 120-task fresh out-of-range replication set (set_q.jsonl, 360 eps).
+  Ministral-3-14B has 79.8% of eval tasks in the 0/3 dead-start regime on the matched HF serving route (77.2% on the
+  Hub mistral route). A preregistered 1-variable control (use_env_sdpg: false) ran on identical 4x H100 hardware,
+  seed, data, and steps. Paired inference uses one-sided stratified sign-flip permutation (50k) and task-clustered
+  bootstrap (20k), reporting max(p_boot, p_flip), plus a preregistered 120-task fresh out-of-range replication set
+  (set_q.jsonl, 360 eps).
 base_commit: "2ffbfc15639dc288163214618e17a2e76d63c1fa"
 
 run:
@@ -29,7 +30,7 @@ run:
 result:
   metric: "all-342 overall pass@1"
   unit: "percent"
-  baseline: 11.70
+  baseline: 9.65
   value: 25.73
   repeats: 3
   seed: 42
@@ -37,29 +38,32 @@ result:
     mistralai/Ministral-3-14B-Instruct-2512-BF16 LoRA r=64 alpha=128, checkpoint-40 of a 40-step run on 4x H100 80GB
     (1 vLLM + 3 FSDP2 trainer ranks, attn_implementation=sdpa, 294 min), train_clean_v3_324.jsonl (0 overlap with
     eval, ood_family, fresh_ood_s9999, set_q), evaluated over 3 seeds [101, 202, 303] with max_turns=12,
-    temperature=0.6, max_tokens=4096.
+    temperature=0.6, max_tokens=4096. Base and both merged trained arms were evaluated on the identical vLLM HF
+    config route (--config-format hf --tokenizer-mode mistral --load-format safetensors --limit-mm-per-prompt
+    image=0). Hub mistral-route base (11.70% standard, 13.33% set_q) is also included in artifacts.
   points:
-    - {label: "all-342 overall pass@1 (114 tasks, 342 eps, p<0.0001 vs base, p=0.0690 vs 1-bit)", baseline: 11.70, value: 25.73}
-    - {label: "fixed_eval pass@1 (60 tasks, 180 eps, p=0.0005 vs base)", baseline: 12.78, value: 27.22}
-    - {label: "fixed_eval pass@3 (60 tasks)", baseline: 23.33, value: 35.00}
-    - {label: "ood_family dsp_pipe pass@1 (36 unseen tasks, 108 eps, p=0.0016 vs base)", baseline: 7.41, value: 22.22}
+    - {label: "all-342 overall pass@1 (114 tasks, 342 eps, p<0.0001 vs same-route base, p=0.0690 vs 1-bit)", baseline: 9.65, value: 25.73}
+    - {label: "fixed_eval pass@1 (60 tasks, 180 eps, p<0.0001 vs same-route base)", baseline: 10.56, value: 27.22}
+    - {label: "fixed_eval pass@3 (60 tasks)", baseline: 21.67, value: 35.00}
+    - {label: "ood_family dsp_pipe pass@1 (36 unseen tasks, 108 eps, p=0.0080 vs same-route base)", baseline: 7.41, value: 22.22}
     - {label: "ood_family dsp_pipe pass@3 (36 unseen tasks)", baseline: 16.67, value: 30.56}
-    - {label: "fresh_ood_s9999 pass@1 (18 fresh tasks, 54 eps, p=0.1257 vs base)", baseline: 16.67, value: 27.78}
-    - {label: "fresh_ood_s9999 pass@3 (18 fresh tasks)", baseline: 33.33, value: 38.89}
-    - {label: "prereg set_q pass@1 (120 fresh OOD tasks, 360 eps, p=0.0001 vs base, p=0.2131 vs 1-bit)", baseline: 13.33, value: 22.22}
+    - {label: "fresh_ood_s9999 pass@1 (18 fresh tasks, 54 eps, p=0.0277 vs same-route base)", baseline: 11.11, value: 27.78}
+    - {label: "fresh_ood_s9999 pass@3 (18 fresh tasks)", baseline: 22.22, value: 38.89}
+    - {label: "prereg set_q pass@1 (120 fresh OOD tasks, 360 eps, p<0.0001 vs same-route base, p=0.2131 vs 1-bit)", baseline: 13.06, value: 22.22}
     - {label: "prereg set_q pass@3 (120 fresh OOD tasks)", baseline: 21.67, value: 35.00}
-    - {label: "prereg set_q lint_clean (percent)", baseline: 24.2, value: 48.1}
-    - {label: "prereg set_q synth_clean (percent)", baseline: 61.4, value: 70.6}
+    - {label: "prereg set_q lint_clean (percent)", baseline: 27.8, value: 48.1}
+    - {label: "prereg set_q synth_clean (percent)", baseline: 57.5, value: 70.6}
     - {label: "general_nonregression overall (40 items, percent)", baseline: 80.0, value: 80.0}
-    - {label: "all-342 avg total tokens per episode (lower is better)", baseline: 69901.1, value: 58311.8}
-    - {label: "all-342 avg completion tokens per episode (lower is better)", baseline: 6939.0, value: 5376.1}
-    - {label: "ablation: Arm 1 1-bit GRPO Step 40 all-342 pass@1", baseline: 11.70, value: 21.64}
-    - {label: "ablation: Arm 1 1-bit GRPO Step 40 fixed_eval pass@1", baseline: 12.78, value: 26.11}
+    - {label: "all-342 avg total tokens per episode (lower is better)", baseline: 69838.8, value: 58311.8}
+    - {label: "all-342 avg completion tokens per episode (lower is better)", baseline: 6837.8, value: 5376.1}
+    - {label: "ablation: Arm 1 1-bit GRPO Step 40 all-342 pass@1 (p<0.0001 vs same-route base)", baseline: 9.65, value: 21.64}
+    - {label: "ablation: Arm 1 1-bit GRPO Step 40 fixed_eval pass@1", baseline: 10.56, value: 26.11}
     - {label: "ablation: Arm 1 1-bit GRPO Step 40 ood_family pass@1", baseline: 7.41, value: 14.81}
-    - {label: "ablation: Arm 1 1-bit GRPO Step 40 fresh_ood_s9999 pass@1", baseline: 16.67, value: 20.37}
-    - {label: "ablation: Arm 1 1-bit GRPO Step 40 prereg set_q pass@1", baseline: 13.33, value: 20.00}
-    - {label: "ablation: Arm 1 1-bit GRPO Step 40 all-342 avg total tokens", baseline: 69901.1, value: 64489.5}
+    - {label: "ablation: Arm 1 1-bit GRPO Step 40 fresh_ood_s9999 pass@1", baseline: 11.11, value: 20.37}
+    - {label: "ablation: Arm 1 1-bit GRPO Step 40 prereg set_q pass@1 (p=0.0029 vs same-route base)", baseline: 13.06, value: 20.00}
+    - {label: "ablation: Arm 1 1-bit GRPO Step 40 all-342 avg total tokens", baseline: 69838.8, value: 64489.5}
     - {label: "ablation: Arm 1 1-bit GRPO Step 40 general_nonregression", baseline: 80.0, value: 80.0}
+    - {label: "ablation: Hub mistral-route base all-342 pass@1 (p<0.0001 vs Arm 2)", baseline: 11.70, value: 25.73}
     - {label: "training mean sampling/degenerate_group_frac, Arm 2 vs Arm 1 (lower is better)", baseline: 0.6958, value: 0.5917}
 
 optimization:
@@ -88,8 +92,8 @@ finetune:
 
 partner:
   used: >-
-    Nebius Token Factory (openai/gpt-oss-120b) for blind pairwise trajectory judging on the preregistered set_q
-    pairs, White Circle API anti-Goodhart RTL policies for pass auditing, and Baseten sandbox verification.
+    Nebius Token Factory (openai/gpt-oss-120b) for post-hoc blind pairwise trajectory judging on M1 and M3, White
+    Circle API anti-Goodhart RTL policies for pass auditing, and Baseten sandbox verification.
   url: ""
   video: ""
 
@@ -100,12 +104,15 @@ builds_on:
   - "https://huggingface.co/mistralai/Ministral-3-14B-Instruct-2512-BF16"
 writeup: ""
 artifacts:
+  - "competition/artifacts/ft-mistral/base-ministral3-14b-hfroute_eval.json"
+  - "competition/artifacts/ft-mistral/base-ministral3-14b-hfroute_general.json"
   - "competition/artifacts/ft-mistral/base-ministral3-14b_eval.json"
   - "competition/artifacts/ft-mistral/base-ministral3-14b_general.json"
   - "competition/artifacts/ft-mistral/ministral3-14b-grpo-1bit-ckpt40_eval.json"
   - "competition/artifacts/ft-mistral/ministral3-14b-grpo-1bit-ckpt40_general.json"
   - "competition/artifacts/ft-mistral/ministral3-14b-turn-causal-ckpt40_eval.json"
   - "competition/artifacts/ft-mistral/ministral3-14b-turn-causal-ckpt40_general.json"
+  - "competition/artifacts/ft-mistral/fresh-q-ministral3-base-hfroute_eval.json"
   - "competition/artifacts/ft-mistral/fresh-q-ministral3-base_eval.json"
   - "competition/artifacts/ft-mistral/fresh-q-ministral3-arm1-40_eval.json"
   - "competition/artifacts/ft-mistral/fresh-q-ministral3-arm2-40_eval.json"
@@ -117,11 +124,10 @@ notes: >-
   The adapter targets only language-model projections. vLLM serves no runtime LoRA on the mistral3 composite, so
   repro_eval_ministral3.sh merges it into the BF16 base before serving.
 limitations: >-
-  Turn-Causal Env-SDPG beats base by +14.04 pts overall (p<0.0001) and +8.89 pts on the preregistered fresh set
-  (p=0.0001), but its lead over the matched 1-bit GRPO control is directional only: +4.09 pts on all-342 (18W/83T/13L,
-  p=0.0690) and +2.22 pts on set_q (p=0.2131), at 9.6% fewer total tokens per episode. The base model was served from
-  the Hub release with --config-format mistral, while both merged trained arms were served from a Halo export via
-  the HF config route, on which vLLM applies no llama-4 query scale past position 16,384. Arm 1 vs Arm 2 shares one
-  route, while comparisons against base cross routes.
+  Turn-Causal Env-SDPG beats same-route base by +16.08 pts overall (p<0.0001) and +9.17 pts on the preregistered
+  fresh set (p<0.0001), and beats Hub mistral-route base by +14.04 pts (p<0.0001) and +8.89 pts (p=0.0001). Its
+  lead over the matched 1-bit GRPO control is directional only: +4.09 pts on all-342 (18W/83T/13L, p=0.0690) and
+  +2.22 pts on set_q (p=0.2131), at 9.6% fewer total tokens per episode. All primary comparisons use the identical
+  HF config route in vLLM, which applies no llama-4 query scale past position 16,384.
 extra:
   model: "mistralai/Ministral-3-14B-Instruct-2512-BF16"

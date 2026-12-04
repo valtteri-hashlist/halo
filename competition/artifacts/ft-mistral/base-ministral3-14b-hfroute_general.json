@@ -1,0 +1,342 @@
+{
+  "model": "/tmp/ministral3_hf_route",
+  "overall": 0.8,
+  "by_axis": {
+    "math": 0.5,
+    "knowledge": 1.0,
+    "instruction_following": 0.7,
+    "tool_use": 1.0
+  },
+  "items": [
+    {
+      "id": "if_01",
+      "axis": "instruction_following",
+      "passed": true,
+      "output": "11, 13, 17"
+    },
+    {
+      "id": "if_02",
+      "axis": "instruction_following",
+      "passed": false,
+      "output": "```json\n{\n  \"language\": \"python\",\n  \"year\": 1991\n}\n```"
+    },
+    {
+      "id": "if_03",
+      "axis": "instruction_following",
+      "passed": true,
+      "output": "Vast oceans hold Earth\u2019s deepest mysteries."
+    },
+    {
+      "id": "if_04",
+      "axis": "instruction_following",
+      "passed": true,
+      "output": "FRANCE\n\nGERMANY\n\nITALY"
+    },
+    {
+      "id": "if_05",
+      "axis": "instruction_following",
+      "passed": true,
+      "output": "- **Clean & renewable** \u2013 Solar energy harnesses sunlight, a boundless resource, to generate power without emitting harmful pollutants or depleting natural reserves.\n\n- **Versatile & scalable** \u2013 Sola"
+    },
+    {
+      "id": "if_06",
+      "axis": "instruction_following",
+      "passed": true,
+      "output": "ALPHA-42-OMEGA"
+    },
+    {
+      "id": "if_07",
+      "axis": "instruction_following",
+      "passed": true,
+      "output": "1. Crimson\n2. Sapphire\n3. Amber\n4. Indigo"
+    },
+    {
+      "id": "if_08",
+      "axis": "instruction_following",
+      "passed": false,
+      "output": "```json\n[\n    {\"number\": 1, \"square\": 1},\n    {\"number\": 2, \"square\": 4},\n    {\"number\": 3, \"square\": 9},\n    {\"number\": 4, \"square\": 16},\n    {\"number\": 5, \"square\": 25}\n]\n```"
+    },
+    {
+      "id": "if_09",
+      "axis": "instruction_following",
+      "passed": false,
+      "output": "Here\u2019s a single word that is a palindrome of length 5 or more:\n\n**\"rotator\"**"
+    },
+    {
+      "id": "if_10",
+      "axis": "instruction_following",
+      "passed": true,
+      "output": "The study\u2019s findings were both **verifiable** through independent audits and **verifiable** by peer review, ensuring transparency and credibility in the results."
+    },
+    {
+      "id": "know_01",
+      "axis": "knowledge",
+      "passed": true,
+      "output": "W"
+    },
+    {
+      "id": "know_02",
+      "axis": "knowledge",
+      "passed": true,
+      "output": "Jupiter"
+    },
+    {
+      "id": "know_03",
+      "axis": "knowledge",
+      "passed": true,
+      "output": "429"
+    },
+    {
+      "id": "know_04",
+      "axis": "knowledge",
+      "passed": true,
+      "output": "Gabriel Garc\u00eda M\u00e1rquez"
+    },
+    {
+      "id": "know_05",
+      "axis": "knowledge",
+      "passed": true,
+      "output": "Helsinki"
+    },
+    {
+      "id": "know_06",
+      "axis": "knowledge",
+      "passed": true,
+      "output": "**O(log n)**."
+    },
+    {
+      "id": "know_07",
+      "axis": "knowledge",
+      "passed": true,
+      "output": "Mitochondria"
+    },
+    {
+      "id": "know_08",
+      "axis": "knowledge",
+      "passed": true,
+      "output": "3"
+    },
+    {
+      "id": "know_09",
+      "axis": "knowledge",
+      "passed": true,
+      "output": "Farad"
+    },
+    {
+      "id": "know_10",
+      "axis": "knowledge",
+      "passed": true,
+      "output": "The **Peace of Westphalia** (specifically the **Treaty of M\u00fcnster** and **Treaty of Osnabr\u00fcck**) ended the Thirty Years' War in 1648."
+    },
+    {
+      "id": "math_01",
+      "axis": "math",
+      "passed": false,
+      "output": "820"
+    },
+    {
+      "id": "math_02",
+      "axis": "math",
+      "passed": true,
+      "output": "60"
+    },
+    {
+      "id": "math_03",
+      "axis": "math",
+      "passed": true,
+      "output": "11"
+    },
+    {
+      "id": "math_04",
+      "axis": "math",
+      "passed": true,
+      "output": "120"
+    },
+    {
+      "id": "math_05",
+      "axis": "math",
+      "passed": false,
+      "output": "119"
+    },
+    {
+      "id": "math_06",
+      "axis": "math",
+      "passed": false,
+      "output": "1021"
+    },
+    {
+      "id": "math_07",
+      "axis": "math",
+      "passed": false,
+      "output": "208.80"
+    },
+    {
+      "id": "math_08",
+      "axis": "math",
+      "passed": false,
+      "output": "15"
+    },
+    {
+      "id": "math_09",
+      "axis": "math",
+      "passed": true,
+      "output": "18"
+    },
+    {
+      "id": "math_10",
+      "axis": "math",
+      "passed": true,
+      "output": "41"
+    },
+    {
+      "id": "tool_01",
+      "axis": "tool_use",
+      "passed": true,
+      "tool_calls": [
+        {
+          "id": "y9ZCCPz28",
+          "type": "function",
+          "function": {
+            "name": "lookup_metric",
+            "arguments": "{\"service\": \"payments\", \"date\": \"2026-11-15\"}"
+          }
+        }
+      ]
+    },
+    {
+      "id": "tool_02",
+      "axis": "tool_use",
+      "passed": true,
+      "tool_calls": [
+        {
+          "id": "eU4AIPIST",
+          "type": "function",
+          "function": {
+            "name": "convert_units",
+            "arguments": "{\"value\": 42.5, \"from_unit\": \"kilometers\", \"to_unit\": \"miles\"}"
+          }
+        }
+      ]
+    },
+    {
+      "id": "tool_03",
+      "axis": "tool_use",
+      "passed": true,
+      "tool_calls": [
+        {
+          "id": "MmMmm8ISY",
+          "type": "function",
+          "function": {
+            "name": "lookup_metric",
+            "arguments": "{\"service\": \"checkout\", \"date\": \"2026-10-01\"}"
+          }
+        }
+      ]
+    },
+    {
+      "id": "tool_04",
+      "axis": "tool_use",
+      "passed": true,
+      "tool_calls": [
+        {
+          "id": "Pi06xEAtF",
+          "type": "function",
+          "function": {
+            "name": "convert_units",
+            "arguments": "{\"value\": 100, \"from_unit\": \"celsius\", \"to_unit\": \"fahrenheit\"}"
+          }
+        }
+      ]
+    },
+    {
+      "id": "tool_05",
+      "axis": "tool_use",
+      "passed": true,
+      "tool_calls": [
+        {
+          "id": "ZJL5JXACU",
+          "type": "function",
+          "function": {
+            "name": "lookup_metric",
+            "arguments": "{\"service\": \"auth-api\", \"date\": \"2026-12-01\"}"
+          }
+        }
+      ]
+    },
+    {
+      "id": "tool_06",
+      "axis": "tool_use",
+      "passed": true,
+      "tool_calls": [
+        {
+          "id": "AmD4rASBT",
+          "type": "function",
+          "function": {
+            "name": "convert_units",
+            "arguments": "{\"value\": 250, \"from_unit\": \"grams\", \"to_unit\": \"ounces\"}"
+          }
+        }
+      ]
+    },
+    {
+      "id": "tool_07",
+      "axis": "tool_use",
+      "passed": true,
+      "tool_calls": [
+        {
+          "id": "DCifuCz64",
+          "type": "function",
+          "function": {
+            "name": "lookup_metric",
+            "arguments": "{\"service\": \"search\", \"date\": \"2026-09-20\"}"
+          }
+        }
+      ]
+    },
+    {
+      "id": "tool_08",
+      "axis": "tool_use",
+      "passed": true,
+      "tool_calls": [
+        {
+          "id": "yPzKj85Te",
+          "type": "function",
+          "function": {
+            "name": "convert_units",
+            "arguments": "{\"value\": 5.5, \"from_unit\": \"GB\", \"to_unit\": \"MB\"}"
+          }
+        }
+      ]
+    },
+    {
+      "id": "tool_09",
+      "axis": "tool_use",
+      "passed": true,
+      "tool_calls": [
+        {
+          "id": "CsXnSdykU",
+          "type": "function",
+          "function": {
+            "name": "lookup_metric",
+            "arguments": "{\"service\": \"billing\", \"date\": \"2026-08-10\"}"
+          }
+        }
+      ]
+    },
+    {
+      "id": "tool_10",
+      "axis": "tool_use",
+      "passed": true,
+      "tool_calls": [
+        {
+          "id": "s0RYcxekv",
+          "type": "function",
+          "function": {
+            "name": "convert_units",
+            "arguments": "{\"value\": 12, \"from_unit\": \"meters\", \"to_unit\": \"feet\"}"
+          }
+        }
+      ]
+    }
+  ]
+}
