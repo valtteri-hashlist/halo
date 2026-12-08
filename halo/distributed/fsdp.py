@@ -379,6 +379,9 @@ def apply_fsdp2_per_layer(
         units = _layer_units(trunk, splits, left_out, per_unit, [layer_calls.get(id(layer), 1) for layer in trunk])
         if head is not None:
             units.append([len(trunk)])
+        prev_prefetch_idx: int | None = None
+        prev_prefetch_layer: nn.Module | None = None
+        trunk_len = len(trunk)
         for unit in units:
             unit_layers = [layers[index] for index in unit]
             for index in unit:
@@ -391,6 +394,27 @@ def apply_fsdp2_per_layer(
             for index in unit:
                 if splits[index]:
                     _unshard_with_layer(layers[index], splits[index])
+            if (
+                len(unit_layers) == 1
+                and unit[0] < trunk_len
+                and not splits[unit[0]]
+                and isinstance(unit_layers[0], FSDPModule)
+                and hasattr(unit_layers[0], "set_modules_to_forward_prefetch")
+            ):
+                curr_layer = unit_layers[0]
+                if (
+                    prev_prefetch_layer is not None
+                    and prev_prefetch_idx is not None
+                    and unit[0] == prev_prefetch_idx + 1
+                ):
+                    prev_prefetch_layer.set_modules_to_forward_prefetch([curr_layer])
+                    if reshard_after_forward and hasattr(curr_layer, "set_modules_to_backward_prefetch"):
+                        curr_layer.set_modules_to_backward_prefetch([prev_prefetch_layer])
+                prev_prefetch_idx = unit[0]
+                prev_prefetch_layer = curr_layer
+            else:
+                prev_prefetch_idx = None
+                prev_prefetch_layer = None
             sharded += 1 + sum(len(splits[index]) for index in unit)
         _shard(embed_backbone, reserved=root_reserved)
         sharded += 1
