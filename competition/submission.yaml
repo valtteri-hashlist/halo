@@ -113,7 +113,7 @@ trajectories: []
 builds_on:
   - "https://github.com/whitecircle/halo"
   - "https://huggingface.co/Qwen/Qwen3-8B"
-writeup: ""
+writeup: "https://huggingface.co/spaces/valtteri-hashlist/halo-competition-writeup"
 artifacts:
   - "competition/artifacts/ft-hf/base-qwen3-8b-nothink-v3_eval.json"
   - "competition/artifacts/ft-hf/base-qwen3-8b-nothink-v3_general.json"
@@ -138,7 +138,7 @@ agents:
     model: "gemini-3-pro"
 notes: >-
   Private HuggingFace adapter repo (matched final checkpoint-60) and final_review remain gated until owner
-  approval before the Dec 10 cutoff. Both Arm 1 (1-bit GRPO) and Arm 2 (Turn-Causal Env-SDPG) completed 60 steps
+  approval before the Dec 13 cutoff. Both Arm 1 (1-bit GRPO) and Arm 2 (Turn-Causal Env-SDPG) completed 60 steps
   on identical 4x H100 80GB hardware. Leading with matched final Step 60 avoids post-hoc checkpoint selection bias,
   while Step 40 is retained transparently as a secondary ablation point.
 limitations: >-
