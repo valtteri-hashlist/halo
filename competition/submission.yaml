@@ -109,7 +109,7 @@ trajectories: []
 builds_on:
   - "https://github.com/whitecircle/halo"
   - "https://huggingface.co/unsloth/gpt-oss-20b-BF16"
-writeup: ""
+writeup: "https://huggingface.co/spaces/valtteri-hashlist/halo-competition-writeup"
 artifacts:
   - "competition/artifacts/ft-gpt-oss/base-gpt-oss-20b_eval.json"
   - "competition/artifacts/ft-gpt-oss/base-gpt-oss-20b_general.json"
@@ -132,7 +132,7 @@ notes: >-
   Primary track checkpoint is Arm 1 (1-bit GRPO Step 60) at https://huggingface.co/valtteri-hashlist/halo-gpt-oss-20b-grpo-1bit-rtl.
   The negative-ablation Causal Env-SDPG v3 Step 60 checkpoint is also staged privately at
   https://huggingface.co/valtteri-hashlist/halo-gpt-oss-20b-causal-sdpg-rtl for full reproducibility.
-  Private HuggingFace repos and final_review remain gated until owner approval before the Dec 10 cutoff.
+  Private HuggingFace repos and final_review remain gated until owner approval before the Dec 13 cutoff.
 limitations: >-
   Arm 1 1-bit GRPO increases all-342 total tokens per episode by 36.7% (32,309.7 to 44,180.8, fixed_eval
   29,491.6 to 38,164.8) because the policy calls EDA verification tools more often (5.49 to 8.30 tools/ep)
