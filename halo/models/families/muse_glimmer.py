@@ -240,10 +240,10 @@ def _muse_glimmer_cond_gen_forward(self, *args, **kwargs):
 
     if shift_labels is not None:
         shift_hidden = hidden_states.reshape(-1, hidden_states.shape[-1])
-        shift_targets = shift_labels.reshape(-1)
+        shift_targets = shift_labels.reshape(-1).to(shift_hidden.device)
     else:
         shift_hidden = hidden_states[:, :-1, :].reshape(-1, hidden_states.shape[-1])
-        shift_targets = labels[:, 1:].reshape(-1)
+        shift_targets = labels[:, 1:].reshape(-1).to(shift_hidden.device)
 
     valid_idx = torch.nonzero(shift_targets != LABEL_IGNORE_INDEX, as_tuple=False).squeeze(-1)
     if valid_idx.numel() == 0:

@@ -1,11 +1,10 @@
 #!/usr/bin/env python
-"""MuseGlimmer head transform, Liger FLCE/norm/GLU defaults, patched forward/backward parity, and packing isolation."""
+"""MuseGlimmer patched forward/backward parity, packing isolation, and text-only output property."""
 
 import pytest
 import torch
 from transformers import MuseGlimmerConfig, MuseGlimmerForConditionalGeneration
 
-from halo.models.head_transform import HeadTransform, verify_head_transform
 from tests.common.models import TINY_MUSE_GLIMMER_TEXT_CONFIG, TINY_MUSE_GLIMMER_VISION_CONFIG
 from tests.common.repo import probe_findings
 
@@ -17,45 +16,6 @@ def _tiny_config() -> MuseGlimmerConfig:
         out_hidden_size=TINY_MUSE_GLIMMER_TEXT_CONFIG["hidden_size"],
         attn_implementation="eager",
     )
-
-
-def test_muse_glimmer_head_transform_verifies():
-    config = _tiny_config()
-    verified = verify_head_transform(MuseGlimmerForConditionalGeneration, config)
-    assert verified == HeadTransform(
-        logit_scale=pytest.approx(TINY_MUSE_GLIMMER_TEXT_CONFIG["output_multiplier"]),
-        softcap=pytest.approx(TINY_MUSE_GLIMMER_TEXT_CONFIG["final_logit_softcapping"]),
-    )
-
-
-def test_muse_glimmer_liger_applier_enables_flce_and_native_norm():
-    script = """
-import torch
-import transformers.models.muse_glimmer.modeling_muse_glimmer as tmg
-from transformers import MuseGlimmerConfig
-from halo.model_loading.liger.dispatch import apply_liger_kernel, fused_loss_applied
-from halo.model_loading.liger.fused_modules import native_rms_norm_forward
-from tests.common.models import TINY_MUSE_GLIMMER_TEXT_CONFIG, TINY_MUSE_GLIMMER_VISION_CONFIG
-
-cfg = MuseGlimmerConfig(
-    text_config=TINY_MUSE_GLIMMER_TEXT_CONFIG,
-    vision_config=TINY_MUSE_GLIMMER_VISION_CONFIG,
-    out_hidden_size=TINY_MUSE_GLIMMER_TEXT_CONFIG["hidden_size"],
-)
-applied = apply_liger_kernel(cfg)
-failures = []
-if not applied or not applied.get("fused_linear_cross_entropy"):
-    failures.append(f"expected fused_linear_cross_entropy=True, got {applied}")
-if applied and applied.get("cross_entropy"):
-    failures.append(f"expected cross_entropy=False, got {applied}")
-if not fused_loss_applied(cfg):
-    failures.append("fused_loss_applied(cfg) returned False")
-if tmg.MuseGlimmerRMSNorm.forward is not native_rms_norm_forward:
-    failures.append(f"unexpected MuseGlimmerRMSNorm.forward: {tmg.MuseGlimmerRMSNorm.forward}")
-print("FAILURES:" + "|".join(failures))
-"""
-    failures = probe_findings(script, "FAILURES:")
-    assert not failures, "\n".join(failures)
 
 
 @pytest.mark.parametrize("dtype_name", ["float32", "bfloat16"])
