@@ -9,7 +9,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 import transformers.models.muse_glimmer.modeling_muse_glimmer as muse_glimmer_modeling
-from liger_kernel.transformers.functional import liger_fused_linear_cross_entropy
+from liger_kernel.transformers import LigerCrossEntropyLoss
 from peft.tuners.lora.layer import Linear as LoraLinear
 from transformers.modeling_utils import ALL_ATTENTION_FUNCTIONS
 from transformers.models.llama.modeling_llama import eager_attention_forward
@@ -33,6 +33,55 @@ _ORIG_COND_GEN_FORWARD = muse_glimmer_modeling.MuseGlimmerForConditionalGenerati
 _LOSS_ONLY_KWARGS = frozenset(
     {"labels", "shift_labels", "logits_to_keep", "num_items_in_batch", "loss_type", "return_loss"}
 )
+_HEAD_CE_CHUNK_ROWS = 1024
+
+
+class _ChunkedSoftcapCESum(torch.autograd.Function):
+    """Chunked softcapped cross-entropy sum using 1024-row chunks to keep lm_head weight HBM reads minimal."""
+
+    @staticmethod
+    def forward(
+        ctx,
+        hidden: torch.Tensor,
+        weight: torch.Tensor,
+        targets: torch.Tensor,
+        logit_scale: float | None,
+        softcap: float | None,
+    ) -> torch.Tensor:
+        ce_loss = LigerCrossEntropyLoss(ignore_index=LABEL_IGNORE_INDEX, reduction="sum", softcap=softcap)
+        n_rows = hidden.shape[0]
+        need_w_grad = weight.requires_grad
+        grad_hidden = torch.empty_like(hidden)
+        grad_weight = torch.zeros_like(weight) if need_w_grad else None
+        weight_leaf = weight.detach().requires_grad_(need_w_grad)
+        total_loss = hidden.new_zeros((), dtype=torch.float32)
+
+        with torch.enable_grad():
+            for start in range(0, n_rows, _HEAD_CE_CHUNK_ROWS):
+                end = min(start + _HEAD_CE_CHUNK_ROWS, n_rows)
+                h_chunk = hidden[start:end].detach().requires_grad_(True)
+                h_in = h_chunk if logit_scale is None else h_chunk * logit_scale
+                logits = F.linear(h_in, weight_leaf)
+                loss_chunk = ce_loss(logits, targets[start:end])
+                if need_w_grad:
+                    gh, gw = torch.autograd.grad(loss_chunk, (h_chunk, weight_leaf))
+                    grad_weight.add_(gw)
+                else:
+                    (gh,) = torch.autograd.grad(loss_chunk, (h_chunk,))
+                grad_hidden[start:end] = gh
+                total_loss.add_(loss_chunk.detach().float())
+
+        ctx.save_for_backward(grad_hidden, grad_weight if need_w_grad else hidden.new_empty(0))
+        ctx.need_w_grad = need_w_grad
+        return total_loss
+
+    @staticmethod
+    def backward(ctx, grad_output: torch.Tensor):
+        grad_hidden, grad_weight = ctx.saved_tensors
+        scale = grad_output.to(grad_hidden.dtype)
+        dh = grad_hidden * scale
+        dw = grad_weight * grad_output.to(grad_weight.dtype) if ctx.need_w_grad else None
+        return dh, dw, None, None, None
 
 
 def _fast_lora_linear_forward(self: LoraLinear, x: torch.Tensor, *args, **kwargs) -> torch.Tensor:
@@ -245,49 +294,56 @@ def _muse_glimmer_cond_gen_forward(self, *args, **kwargs):
         shift_hidden = hidden_states[:, :-1, :].reshape(-1, hidden_states.shape[-1])
         shift_targets = labels[:, 1:].reshape(-1).to(shift_hidden.device)
 
-    valid_idx = torch.nonzero(shift_targets != LABEL_IGNORE_INDEX, as_tuple=False).squeeze(-1)
-    if valid_idx.numel() == 0:
-        loss = hidden_states.sum() * 0.0
-        token_accuracy = None
-    else:
-        valid_hidden = shift_hidden.index_select(0, valid_idx)
-        valid_targets = shift_targets.index_select(0, valid_idx)
-        transform = resolve_head_transform(self)
-        fused_hidden = transform.scale_hidden(valid_hidden)
-        if transform.logit_scale is not None:
-            fused_hidden = fused_hidden * transform.logit_scale
-        weight = lm_head.weight if lm_head.weight.requires_grad else lm_head.weight.detach()
-        res = liger_fused_linear_cross_entropy(
-            fused_hidden,
+    transform = resolve_head_transform(self)
+    weight = lm_head.weight if lm_head.weight.requires_grad else lm_head.weight.detach()
+    if shift_targets.numel() <= _HEAD_CE_CHUNK_ROWS:
+        ce_sum = _ChunkedSoftcapCESum.apply(
+            transform.scale_hidden(shift_hidden),
             weight,
-            valid_targets,
-            None,
-            ignore_index=LABEL_IGNORE_INDEX,
-            reduction="sum",
-            softcap=transform.softcap,
-            accum_dtype=torch.float32,
-            return_predicted_tokens=True,
+            shift_targets,
+            transform.logit_scale,
+            transform.softcap,
         )
         if num_items_in_batch is not None:
             denom = (
-                num_items_in_batch.to(device=res.loss.device, dtype=res.loss.dtype)
+                num_items_in_batch.to(device=ce_sum.device, dtype=ce_sum.dtype)
                 if isinstance(num_items_in_batch, torch.Tensor)
                 else float(num_items_in_batch)
             )
         else:
-            denom = float(valid_idx.numel())
-        loss = res.loss / denom
-        token_accuracy = (res.predicted_tokens == valid_targets).float().mean()
+            denom = (shift_targets != LABEL_IGNORE_INDEX).sum().to(ce_sum.dtype).clamp(min=1.0)
+        loss = ce_sum / denom
+    else:
+        valid_idx = torch.nonzero(shift_targets != LABEL_IGNORE_INDEX, as_tuple=False).squeeze(-1)
+        if valid_idx.numel() == 0:
+            loss = hidden_states.sum() * 0.0
+        else:
+            valid_hidden = transform.scale_hidden(shift_hidden.index_select(0, valid_idx))
+            valid_targets = shift_targets.index_select(0, valid_idx)
+            ce_sum = _ChunkedSoftcapCESum.apply(
+                valid_hidden,
+                weight,
+                valid_targets,
+                transform.logit_scale,
+                transform.softcap,
+            )
+            if num_items_in_batch is not None:
+                denom = (
+                    num_items_in_batch.to(device=ce_sum.device, dtype=ce_sum.dtype)
+                    if isinstance(num_items_in_batch, torch.Tensor)
+                    else float(num_items_in_batch)
+                )
+            else:
+                denom = float(valid_idx.numel())
+            loss = ce_sum / denom
 
-    out = muse_glimmer_modeling.MuseGlimmerCausalLMOutputWithPast(
+    return muse_glimmer_modeling.MuseGlimmerCausalLMOutputWithPast(
         loss=loss,
         logits=None,
         past_key_values=getattr(outputs, "past_key_values", None),
         hidden_states=getattr(outputs, "hidden_states", None),
         attentions=getattr(outputs, "attentions", None),
     )
-    out.token_accuracy = token_accuracy
-    return out
 
 
 def apply_muse_glimmer_patches() -> None:
