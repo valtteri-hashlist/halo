@@ -102,7 +102,7 @@ trajectories: []
 builds_on:
   - "https://github.com/whitecircle/halo"
   - "https://huggingface.co/mistralai/Ministral-3-14B-Instruct-2512-BF16"
-writeup: ""
+writeup: "https://huggingface.co/spaces/valtteri-hashlist/halo-competition-writeup"
 artifacts:
   - "competition/artifacts/ft-mistral/base-ministral3-14b-hfroute_eval.json"
   - "competition/artifacts/ft-mistral/base-ministral3-14b-hfroute_general.json"
@@ -120,7 +120,7 @@ agents:
   - name: "Antigravity"
     model: "gemini-3-pro"
 notes: >-
-  Private HuggingFace adapter repo and final_review remain gated until owner approval before the Dec 10 cutoff.
+  Private HuggingFace adapter repo and final_review remain gated until owner approval before the Dec 13 cutoff.
   The adapter targets only language-model projections. vLLM serves no runtime LoRA on the mistral3 composite, so
   repro_eval_ministral3.sh merges it into the BF16 base before serving.
 limitations: >-
