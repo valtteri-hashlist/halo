@@ -9,13 +9,17 @@ import triton.language as tl
 from torch.autograd.function import once_differentiable
 
 _SUPPORTED_DTYPES = (torch.bfloat16, torch.float16, torch.float32)
-_NORM_MAX_BLOCK = 512
+_NORM_SINGLE_PASS_MAX = 8192
+_NORM_LOOP_BLOCK = 512
 _WEIGHT_GRAD_ROWS = 4096
 _ELEM_BLOCK = 1024
 
 
-def _norm_block(hidden: int) -> int:
-    return min(_NORM_MAX_BLOCK, triton.next_power_of_2(hidden))
+def _norm_launch_cfg(hidden: int) -> tuple[int, bool, int]:
+    if hidden <= _NORM_SINGLE_PASS_MAX:
+        block = triton.next_power_of_2(hidden)
+        return block, True, 8 if block >= 4096 else 4
+    return _NORM_LOOP_BLOCK, False, 4
 
 
 def _is_triton_ready(*tensors: torch.Tensor) -> bool:
@@ -35,22 +39,18 @@ def _centered_norm_fwd_kernel(
     hidden,
     eps,
     HAS_RESIDUAL: tl.constexpr,
+    SINGLE_PASS: tl.constexpr,
     BLOCK: tl.constexpr,
 ):
     row = tl.program_id(0).to(tl.int64)
     base = row * hidden
-    squares = tl.zeros((BLOCK,), dtype=tl.float32)
-    for start in range(0, hidden, BLOCK):
-        cols = start + tl.arange(0, BLOCK)
-        x = tl.load(x_ptr + base + cols, mask=cols < hidden, other=0.0).to(tl.float32)
-        squares += x * x
-    rstd = tl.rsqrt(tl.sum(squares, axis=0) / hidden + eps)
-    tl.store(rstd_ptr + row, rstd)
     out_dtype = out_ptr.dtype.element_ty
-    for start in range(0, hidden, BLOCK):
-        cols = start + tl.arange(0, BLOCK)
+    if SINGLE_PASS:
+        cols = tl.arange(0, BLOCK)
         in_col = cols < hidden
         x = tl.load(x_ptr + base + cols, mask=in_col, other=0.0).to(tl.float32)
+        rstd = tl.rsqrt(tl.sum(x * x, axis=0) / hidden + eps)
+        tl.store(rstd_ptr + row, rstd)
         weight = tl.load(weight_ptr + cols, mask=in_col, other=0.0).to(tl.float32)
         normed = ((x * rstd) * (1.0 + weight)).to(out_dtype)
         if HAS_RESIDUAL:
@@ -59,31 +59,64 @@ def _centered_norm_fwd_kernel(
         else:
             out = normed
         tl.store(out_ptr + base + cols, out, mask=in_col)
+    else:
+        squares = tl.zeros((BLOCK,), dtype=tl.float32)
+        for start in range(0, hidden, BLOCK):
+            cols = start + tl.arange(0, BLOCK)
+            x = tl.load(x_ptr + base + cols, mask=cols < hidden, other=0.0).to(tl.float32)
+            squares += x * x
+        rstd = tl.rsqrt(tl.sum(squares, axis=0) / hidden + eps)
+        tl.store(rstd_ptr + row, rstd)
+        for start in range(0, hidden, BLOCK):
+            cols = start + tl.arange(0, BLOCK)
+            in_col = cols < hidden
+            x = tl.load(x_ptr + base + cols, mask=in_col, other=0.0).to(tl.float32)
+            weight = tl.load(weight_ptr + cols, mask=in_col, other=0.0).to(tl.float32)
+            normed = ((x * rstd) * (1.0 + weight)).to(out_dtype)
+            if HAS_RESIDUAL:
+                res = tl.load(residual_ptr + base + cols, mask=in_col, other=0.0).to(tl.float32)
+                out = (res + normed.to(tl.float32)).to(out_dtype)
+            else:
+                out = normed
+            tl.store(out_ptr + base + cols, out, mask=in_col)
 
 
 @triton.jit
-def _centered_norm_bwd_kernel(grad_ptr, x_ptr, weight_ptr, rstd_ptr, dx_ptr, hidden, BLOCK: tl.constexpr):
+def _centered_norm_bwd_kernel(
+    grad_ptr, x_ptr, weight_ptr, rstd_ptr, dx_ptr, hidden, SINGLE_PASS: tl.constexpr, BLOCK: tl.constexpr
+):
     row = tl.program_id(0).to(tl.int64)
     base = row * hidden
     rstd = tl.load(rstd_ptr + row)
-    dot = tl.zeros((BLOCK,), dtype=tl.float32)
-    for start in range(0, hidden, BLOCK):
-        cols = start + tl.arange(0, BLOCK)
-        in_col = cols < hidden
-        grad = tl.load(grad_ptr + base + cols, mask=in_col, other=0.0).to(tl.float32)
-        x = tl.load(x_ptr + base + cols, mask=in_col, other=0.0).to(tl.float32)
-        weight = tl.load(weight_ptr + cols, mask=in_col, other=0.0).to(tl.float32)
-        dot += grad * (1.0 + weight) * x
-    coefficient = rstd * rstd * rstd * tl.sum(dot, axis=0) / hidden
     dx_dtype = dx_ptr.dtype.element_ty
-    for start in range(0, hidden, BLOCK):
-        cols = start + tl.arange(0, BLOCK)
+    if SINGLE_PASS:
+        cols = tl.arange(0, BLOCK)
         in_col = cols < hidden
         grad = tl.load(grad_ptr + base + cols, mask=in_col, other=0.0).to(tl.float32)
         x = tl.load(x_ptr + base + cols, mask=in_col, other=0.0).to(tl.float32)
         weight = tl.load(weight_ptr + cols, mask=in_col, other=0.0).to(tl.float32)
-        dx = grad * (1.0 + weight) * rstd - x * coefficient
+        gw = grad * (1.0 + weight)
+        coefficient = rstd * rstd * rstd * tl.sum(gw * x, axis=0) / hidden
+        dx = gw * rstd - x * coefficient
         tl.store(dx_ptr + base + cols, dx.to(dx_dtype), mask=in_col)
+    else:
+        dot = tl.zeros((BLOCK,), dtype=tl.float32)
+        for start in range(0, hidden, BLOCK):
+            cols = start + tl.arange(0, BLOCK)
+            in_col = cols < hidden
+            grad = tl.load(grad_ptr + base + cols, mask=in_col, other=0.0).to(tl.float32)
+            x = tl.load(x_ptr + base + cols, mask=in_col, other=0.0).to(tl.float32)
+            weight = tl.load(weight_ptr + cols, mask=in_col, other=0.0).to(tl.float32)
+            dot += grad * (1.0 + weight) * x
+        coefficient = rstd * rstd * rstd * tl.sum(dot, axis=0) / hidden
+        for start in range(0, hidden, BLOCK):
+            cols = start + tl.arange(0, BLOCK)
+            in_col = cols < hidden
+            grad = tl.load(grad_ptr + base + cols, mask=in_col, other=0.0).to(tl.float32)
+            x = tl.load(x_ptr + base + cols, mask=in_col, other=0.0).to(tl.float32)
+            weight = tl.load(weight_ptr + cols, mask=in_col, other=0.0).to(tl.float32)
+            dx = grad * (1.0 + weight) * rstd - x * coefficient
+            tl.store(dx_ptr + base + cols, dx.to(dx_dtype), mask=in_col)
 
 
 class _CenteredRMSNorm(torch.autograd.Function):
@@ -96,6 +129,7 @@ class _CenteredRMSNorm(torch.autograd.Function):
         res_2d = residual.contiguous().view(-1, hidden) if has_residual else x_2d
         out_2d = torch.empty_like(x_2d)
         rstd = torch.empty(x_2d.shape[0], device=x.device, dtype=torch.float32)
+        block, single_pass, num_warps = _norm_launch_cfg(hidden)
         _centered_norm_fwd_kernel[(x_2d.shape[0],)](
             x_2d,
             weight_1d,
@@ -105,7 +139,9 @@ class _CenteredRMSNorm(torch.autograd.Function):
             hidden,
             eps,
             HAS_RESIDUAL=has_residual,
-            BLOCK=_norm_block(hidden),
+            SINGLE_PASS=single_pass,
+            BLOCK=block,
+            num_warps=num_warps,
         )
         ctx.save_for_backward(x_2d, weight_1d, rstd)
         ctx.input_shape = x.shape
@@ -119,8 +155,17 @@ class _CenteredRMSNorm(torch.autograd.Function):
         hidden = x_2d.shape[-1]
         grad_2d = grad_out.contiguous().view(-1, hidden)
         dx_2d = torch.empty_like(x_2d)
+        block, single_pass, num_warps = _norm_launch_cfg(hidden)
         _centered_norm_bwd_kernel[(x_2d.shape[0],)](
-            grad_2d, x_2d, weight_1d, rstd, dx_2d, hidden, BLOCK=_norm_block(hidden)
+            grad_2d,
+            x_2d,
+            weight_1d,
+            rstd,
+            dx_2d,
+            hidden,
+            SINGLE_PASS=single_pass,
+            BLOCK=block,
+            num_warps=num_warps,
         )
         dweight = None
         if ctx.needs_input_grad[1]:

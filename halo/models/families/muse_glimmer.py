@@ -34,6 +34,30 @@ _LOSS_ONLY_KWARGS = frozenset(
     {"labels", "shift_labels", "logits_to_keep", "num_items_in_batch", "loss_type", "return_loss"}
 )
 _HEAD_CE_CHUNK_ROWS = 1024
+_CE_LOSS_CACHE: dict[float | None, LigerCrossEntropyLoss] = {}
+_HEAD_TRANSFORM_CACHE: dict[tuple[type, float | None, float | None], object] = {}
+
+
+def _get_liger_ce_loss(softcap: float | None) -> LigerCrossEntropyLoss:
+    ce_loss = _CE_LOSS_CACHE.get(softcap)
+    if ce_loss is None:
+        ce_loss = LigerCrossEntropyLoss(ignore_index=LABEL_IGNORE_INDEX, reduction="sum", softcap=softcap)
+        _CE_LOSS_CACHE[softcap] = ce_loss
+    return ce_loss
+
+
+def _cached_head_transform(model: nn.Module):
+    text_cfg = getattr(model.config, "text_config", model.config)
+    key = (
+        type(model),
+        getattr(text_cfg, "output_multiplier", None),
+        getattr(text_cfg, "final_logit_softcapping", None),
+    )
+    transform = _HEAD_TRANSFORM_CACHE.get(key)
+    if transform is None:
+        transform = resolve_head_transform(model)
+        _HEAD_TRANSFORM_CACHE[key] = transform
+    return transform
 
 
 class _ChunkedSoftcapCESum(torch.autograd.Function):
@@ -48,7 +72,7 @@ class _ChunkedSoftcapCESum(torch.autograd.Function):
         logit_scale: float | None,
         softcap: float | None,
     ) -> torch.Tensor:
-        ce_loss = LigerCrossEntropyLoss(ignore_index=LABEL_IGNORE_INDEX, reduction="sum", softcap=softcap)
+        ce_loss = _get_liger_ce_loss(softcap)
         n_rows = hidden.shape[0]
         need_w_grad = weight.requires_grad
         grad_hidden = torch.empty_like(hidden)
@@ -294,7 +318,7 @@ def _muse_glimmer_cond_gen_forward(self, *args, **kwargs):
         shift_hidden = hidden_states[:, :-1, :].reshape(-1, hidden_states.shape[-1])
         shift_targets = labels[:, 1:].reshape(-1).to(shift_hidden.device)
 
-    transform = resolve_head_transform(self)
+    transform = _cached_head_transform(self)
     weight = lm_head.weight if lm_head.weight.requires_grad else lm_head.weight.detach()
     if shift_targets.numel() <= _HEAD_CE_CHUNK_ROWS:
         ce_sum = _ChunkedSoftcapCESum.apply(
