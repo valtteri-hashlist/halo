@@ -8,7 +8,7 @@
 - Model: `thinkingmachines/Inkling-2-Mini`
 - Category (optimization tracks): `sft-step-time`
 - Reference row (optimization tracks): `inkling2-mini-sft-lora-1gpu`
-- Best-use tracks: none
+- Best-use tracks: modal
 - Team lead: `@valtteri-hashlist`
 - Branch of the public fork that holds the final code: `opt-inkling`
 
