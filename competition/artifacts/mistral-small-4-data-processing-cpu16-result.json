@@ -27,9 +27,9 @@
  ],
  "warm_up": "run",
  "base_commit": "2ffbfc15639dc288163214618e17a2e76d63c1fa",
- "head_commit": "ea1b7f6115ae84cd234c484c00a56d545646ef1e",
+ "head_commit": "102e755344ac1c4c2224b9578d01f77d0e9e187d",
  "head": {
-  "commit": "ea1b7f6115ae84cd234c484c00a56d545646ef1e",
+  "commit": "102e755344ac1c4c2224b9578d01f77d0e9e187d",
   "modified": false,
   "changes_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
  },
@@ -140,49 +140,49 @@
    "fit_problems": [],
    "base_fits": true,
    "head_fits": true,
-   "base_rate": 2438.2512861775535,
+   "base_rate": 3142.8751021434405,
    "base_repeats": [
-    2438.2512861775535,
-    2377.3863015001307,
-    2438.42965130456
+    3142.8751021434405,
+    3064.0071084964916,
+    3154.6736490110097
    ],
    "base_launches": [
     {
-     "input_rows_per_second": 2438.2512861775535,
+     "input_rows_per_second": 3142.8751021434405,
      "dir": "/tmp/halo-results/mistral-small-4-data-processing-cpu16/sample/base-1"
     },
     {
-     "input_rows_per_second": 2377.3863015001307,
+     "input_rows_per_second": 3064.0071084964916,
      "dir": "/tmp/halo-results/mistral-small-4-data-processing-cpu16/sample/base-2"
     },
     {
-     "input_rows_per_second": 2438.42965130456,
+     "input_rows_per_second": 3154.6736490110097,
      "dir": "/tmp/halo-results/mistral-small-4-data-processing-cpu16/sample/base-3"
     }
    ],
-   "head_rate": 4142.330475125305,
+   "head_rate": 12518.778167250875,
    "head_repeats": [
-    4094.1658137154554,
-    4142.330475125305,
-    4146.624647536905
+    12648.62130027827,
+    12518.778167250875,
+    12498.43769528809
    ],
    "head_launches": [
     {
-     "input_rows_per_second": 4094.1658137154554,
+     "input_rows_per_second": 12648.62130027827,
      "dir": "/tmp/halo-results/mistral-small-4-data-processing-cpu16/sample/head-1"
     },
     {
-     "input_rows_per_second": 4142.330475125305,
+     "input_rows_per_second": 12518.778167250875,
      "dir": "/tmp/halo-results/mistral-small-4-data-processing-cpu16/sample/head-2"
     },
     {
-     "input_rows_per_second": 4146.624647536905,
+     "input_rows_per_second": 12498.43769528809,
      "dir": "/tmp/halo-results/mistral-small-4-data-processing-cpu16/sample/head-3"
     }
    ],
-   "noise_margin": 0.025328174145672414,
+   "noise_margin": 0.028251862217102887,
    "within_noise": false,
-   "speedup": 1.6988939977631414,
+   "speedup": 3.983224837255884,
    "checks": {
     "inputs": {
      "pass": true,
@@ -223,14 +223,14 @@
   }
  ],
  "verdict": {
-  "gain": 1.6988939977631414,
+  "gain": 3.9832248372558845,
   "points_measured": 1,
   "points_outside_noise": 1,
   "points_fit_on_head_only": [],
   "failed": [],
   "pass": true
  },
- "wall_seconds": 569.3,
- "launch_seconds": 440.3,
+ "wall_seconds": 315.6,
+ "launch_seconds": 312.3,
  "launches": 8
 }

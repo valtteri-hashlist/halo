@@ -31,19 +31,23 @@ track: "opt-mistral"
 partner_tracks: []
 
 # One line naming what you did, for example "Fused MoE router removes two host syncs per layer".
-title: "GIL-free Rust text tokenization, threaded Arrow packing, and direct Parquet loading"
+title: "Zero-copy Arrow to verified gigatoken bulk Rust BPE, forked Arrow packing, and direct Parquet loading"
 
 # What you changed, where, and why it is better. Anyone can read it once you push this file to your public fork.
 description: >-
   For raw-text tokenization with HuggingFace fast tokenizers, Halo routes each row through Python
-  dictionaries and multiprocess datasets.map workers with Arrow IPC pickling. This change adds
-  _tokenize_text_fast in halo/data/preprocessed/tokenization.py to batch-encode text through
-  tokenizers.Tokenizer.encode_batch_fast in GIL-free worker threads when TOKENIZERS_PARALLELISM
-  is disabled or Rayon when enabled, build Arrow input_ids and attention_mask columns directly,
-  and write Arrow IPC streams atomically via write_arrow_stream_dataset. It also switches
-  coordinated_pack in halo/data/pipeline/coordinated_map.py to threaded Arrow table slicing and
-  adds direct pyarrow.parquet loading in halo/data/sources/loading.py, cutting
-  mistral-small-4-tokenization-cpu16 runtime by 2.0172x with identical token digests.
+  dictionaries and multiprocess datasets.map workers with Arrow IPC pickling. _tokenize_text_fast
+  in halo/data/preprocessed/tokenization.py feeds PyArrow string columns zero-copy through awkward
+  into Halo's pre-installed gigatoken bulk Rust BPE encoder after verifying bit-for-bit probe
+  parity against the HF tokenizer, appends EOS tokens with vectorized NumPy insertion directly into
+  Arrow ListArray buffers, omits unused attention_mask columns when packing, and falls back to a
+  GIL-free fork worker pool over tokenizers.Tokenizer.encode_batch_fast for unsupported tokenizers.
+  coordinated_pack in halo/data/pipeline/coordinated_map.py runs TRL's exact batch packers across a
+  GIL-free fork worker pool via /dev/shm Arrow IPC shards, and load_dataset_from_source reads local
+  .parquet files directly with pyarrow.parquet.read_table. On 16 pinned CPUs on an H100 host,
+  mistral-small-4-tokenization-cpu16 accelerates 10.3816x (+938.16%) and
+  mistral-small-4-data-processing-cpu16 accelerates 3.9832x (+298.32%) with bit-for-bit identical
+  content_sha256 and block digests on every repeat.
 
 # The commit of whitecircle/halo's competition branch that your work starts from: 40 lowercase hex
 # characters. It has to be a Halo commit, not one of your own. setup.sh fills it in. Everything between it
@@ -66,7 +70,7 @@ run:
   command: "python scripts/benchmarks/reference/compare.py measure mistral-small-4-tokenization-cpu16"
   config: "scripts/benchmarks/reference/configs/preparation-fineweb-edu.yaml"
   gpus: 1
-  hardware: "GCP c2-standard-30 Intel Xeon CPU"
+  hardware: "H100"
   minutes: 1
 
 # ------------------------------------------------------------------------------------------------------------
@@ -81,17 +85,17 @@ result:
   unit: text-tokens/s
   repeats: 3
   seed: null
-  baseline: 2934813.7
-  value: 5920174.0
+  baseline: 3844863.5
+  value: 39915756.9
   conditions: 'reference row mistral-small-4-tokenization-cpu16 (scripts/benchmarks/reference/rows.yaml), CPU only, 16 map
     workers on CPUs 0-15, a cold run of the whole sample per launch, one discarded warm-up launch per side, 3 interleaved
-    repeats per side, base 2ffbfc15639dc288163214618e17a2e76d63c1fa, gain 2.0172 (+101.72%): the geometric mean of the speedups
+    repeats per side, base 2ffbfc15639dc288163214618e17a2e76d63c1fa, gain 10.3816 (+938.16%): the geometric mean of the speedups
     of the 1 points both sides fit, a point within noise counted as 1.0 (none). Not measured: none. Checks passed on every
     repeat: inputs, batch_digests.'
   points:
   - label: whole sample
-    baseline: 2934813.7
-    value: 5920174.0
+    baseline: 3844863.5
+    value: 39915756.9
 
 # ------------------------------------------------------------------------------------------------------------
 # 4. Optimization tracks                                                                         (opt-* only)
@@ -173,19 +177,20 @@ artifacts:
 agents:
   - {name: "Antigravity", model: "gemini-3-pro"}
 notes: >-
-  Measured on GCP c2-standard-30 Intel Xeon CPU across 16 pinned CPUs at commit
-  ea1b7f6115ae84cd234c484c00a56d545646ef1e vs base 2ffbfc15639dc288163214618e17a2e76d63c1fa.
-  mistral-small-4-tokenization-cpu16 improved from 2,934,813.7 to 5,920,174.0 text-tokens/s,
-  a 2.0172x speedup with 0.0719 noise margin and repeats 2,934,813.7, 2,889,821.0, and
-  2,995,364.9 base vs 6,098,401.3, 5,865,939.8, and 5,920,174.0 head.
-  mistral-small-4-data-processing-cpu16 also improved from 2,438.3 to 4,142.3 rows/s, a 1.6989x
-  or +69.89% end-to-end speedup with 0.0253 noise margin and repeats 2,438.3, 2,377.4, and
-  2,438.4 base vs 4,094.2, 4,142.3, and 4,146.6 head.
+  Measured on GCP a3-highgpu-1g (1x H100 host, Intel Xeon Platinum 8481C, 16 pinned CPUs 0-15) at
+  commit 102e755344ac1c4c2224b9578d01f77d0e9e187d vs base 2ffbfc15639dc288163214618e17a2e76d63c1fa.
+  mistral-small-4-tokenization-cpu16 improved from 3,844,863.5 to 39,915,756.9 text-tokens/s,
+  a 10.3816x (+938.16%) speedup with 0.0486 noise margin and repeats 3,690,585.2, 3,899,892.9, and
+  3,844,863.5 base vs 39,731,508.6, 40,314,776.6, and 39,915,756.9 head.
+  mistral-small-4-data-processing-cpu16 also improved from 3,142.9 to 12,518.8 rows/s, a 3.9832x
+  (+298.32%) end-to-end speedup with 0.0283 noise margin and repeats 3,142.9, 3,064.0, and
+  3,154.7 base vs 12,648.6, 12,518.8, and 12,498.4 head.
 limitations: >-
   _tokenize_text_fast applies to mode text with tokenizer_backend hf and a Rust
-  tokenizers.Tokenizer backend. Chat formatting, completion-only masking, gigatoken, and slow
-  Python tokenizers fall back to coordinated_map. Measured on CPU-only c2-standard-30 rather than
-  a GPU machine.
+  tokenizers.Tokenizer backend. Tokenizers that fail gigatoken probe parity fall back to the
+  forked HF encode_batch_fast pool. Chat formatting, completion-only masking, and slow Python
+  tokenizers fall back to coordinated_map. The CPU preparation rows use 16 pinned CPUs and no GPU
+  compute.
 # Name the exact model you worked on as `model` under `extra`, by its Hub ID: submissions are compared on the same
 # model and GPU type. If you measured with a reference row, also name it as `reference_row`.
 # Every value under `extra` is a quoted string.
