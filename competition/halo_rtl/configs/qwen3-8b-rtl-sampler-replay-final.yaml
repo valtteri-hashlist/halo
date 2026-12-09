@@ -1,0 +1,128 @@
+# Coupled Final-Hidden-State Sampler Replay + Turn-Causal Env-SDPG on Halo-RTL (Qwen/Qwen3-8B, LoRA r=64).
+# Designed for quantized vLLM rollouts (e.g. Marlin W4A16 + FP8-KV) with 1 final hidden tensor per completion token.
+
+model_name_or_path: Qwen/Qwen3-8B
+chat_template: jinja-templates/qwen3/qwen3-reasoning-effort.jinja
+force_chat_template: true
+attn_implementation: sdpa
+
+expert_parallel_size: 1
+fsdp_reshard_after_forward: true
+
+use_peft: true
+lora_r: 64
+lora_alpha: 128
+lora_target_modules:
+  - q_proj
+  - k_proj
+  - v_proj
+  - o_proj
+  - gate_proj
+  - up_proj
+  - down_proj
+
+environment_type: halo_rtl
+max_turns: 10
+environment_kwargs:
+  eda_timeout_s: 20.0
+  lint_shaping_weight: 0.0
+  synth_shaping_weight: 0.0
+  submission_shaping_weight: 0.0
+
+rewards:
+  - source: environment
+
+dataset:
+  - /mnt/halo/rl_datasets/train_clean.jsonl
+prompt_field: prompt
+answer_field: answer
+context_fields:
+  - module_name
+  - testbench_sv
+  - starter_code
+  - family
+  - mode
+  - difficulty
+
+rollout_actor_budget: 16
+max_concurrent_rollouts: 16
+
+rollout_backend: vllm
+rollout_server_url: "http://127.0.0.1:8000"
+rollout_group_port: 51216
+rollout_connection_timeout: 300.0
+request_timeout: 300.0
+max_retries: 1
+episode_timeout: 600.0
+
+rollout_thinking: false
+rollout_temperature: 1.0
+rollout_top_p: 1.0
+rollout_max_tokens: 4096
+rollout_max_episode_tokens: 16384
+train_on_sampled_tokens: true
+enable_prefetch: false
+sync_weights_every_n_steps: 1
+
+sampler_replay_mode: final
+sampler_replay_dir: /dev/shm/halo_sr_rtl
+vllm_importance_sampling_correction: false
+
+max_prompt_length: null
+max_train_row_tokens: 10240
+
+use_env_sdpg: true
+sdpg_beta_base: 0.15
+sdpg_beta_warmup_steps: 5
+sdpg_loss: reverse_kl
+sdpg_temperature: 1.0
+sdpg_feedback_source: env_feedback
+sdpg_feedback_scope: next_edit
+sdpg_gate_mode: zero_only
+sdpg_rescue_degenerate_groups: true
+sdpg_max_feedback_chars: 2048
+sdpg_log_token_kl_diagnostics: true
+sdpg_exclude_tools:
+  - run_lint
+  - run_sim
+  - run_synth
+  - read_rtl
+  - read_spec
+  - submit_rtl
+sdpg_mask_control_tokens: true
+
+num_generations: 8
+use_chunked_grpo_logprobs: true
+loss_type: dapo
+beta: 0.0
+num_iterations: 1
+epsilon: 0.2
+scale_rewards_std_floor: 0.2
+scale_rewards: batch
+drop_degenerate_groups: true
+balance_token_mass: true
+top_entropy_quantile: 1.0
+mask_truncated_completions: false
+
+per_device_train_batch_size: 1
+gradient_accumulation_steps: 16
+max_steps: 40
+learning_rate: 1.0e-05
+lr_scheduler_type: cosine
+warmup_steps: 5
+seed: 42
+
+moe_balancing: none
+gradient_checkpointing: true
+gradient_checkpointing_kwargs:
+  use_reentrant: true
+fp32_grad_reduce: true
+
+output_dir: ./outputs/ft-sampler-replay
+save_strategy: steps
+save_steps: 20
+save_total_limit: 4
+save_only_model: true
+logging_steps: 1
+logging_first_step: true
+report_to: ["none"]
