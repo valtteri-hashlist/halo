@@ -186,7 +186,7 @@ def test_one_warmup_serves_a_step3p7_run():
                 model(**batch, use_cache=False)
     assert flex, "premise: the run took FlexAttention"
     graphs = counters["stats"]["unique_graphs"]
-    assert graphs == 2 * len(calls), f"{graphs} compiled graphs; the warm-up compiles two per call"
+    assert graphs == 4 * len(calls), f"{graphs} compiled graphs; the warm-up compiles four per call"
 
 
 def test_an_unwarmed_head_count_compiles_nothing():
@@ -254,11 +254,11 @@ def test_gemma4_packed_globals_match_sdpa(batch: dict, varlen_calls: int):
     candidate = _gemma4(name).float()
     candidate.load_state_dict(reference.state_dict())
     calls = []
-    varlen = _counting(sdpa_flex_sliding._VarlenCausalAttention.apply, calls)
+    varlen = _counting(sdpa_flex_sliding._varlen_causal_attention, calls)
     with (
         patch.object(sdpa_flex_sliding, "MATMUL_GLOBAL_BUDGET_BYTES", 0),
         patch.object(sdpa_flex_sliding, "_compiled_flex", flex_attention),
-        patch.object(sdpa_flex_sliding._VarlenCausalAttention, "apply", varlen),
+        patch.object(sdpa_flex_sliding, "_varlen_causal_attention", varlen),
     ):
         loss, grads = _loss_and_grads(candidate, batch)
     ref_loss, ref_grads = _loss_and_grads(reference, batch)
@@ -284,9 +284,9 @@ def test_a_warmed_gemma4_past_the_budget_runs_without_compiling():
         patch.object(torch._dynamo.config, "error_on_recompile", True),
         patch.object(sdpa_flex_sliding, "MATMUL_GLOBAL_BUDGET_BYTES", 0),
         patch.object(
-            sdpa_flex_sliding._VarlenCausalAttention,
-            "apply",
-            _counting(sdpa_flex_sliding._VarlenCausalAttention.apply, calls),
+            sdpa_flex_sliding,
+            "_varlen_causal_attention",
+            _counting(sdpa_flex_sliding._varlen_causal_attention, calls),
         ),
     ):
         for lengths in ([300, 150, 40], [129, 1, 64], [700, 5]):
@@ -296,7 +296,7 @@ def test_a_warmed_gemma4_past_the_budget_runs_without_compiling():
                 model(**batch, use_cache=False)
     assert len(calls) == 3 * 2 * GEMMA4_GLOBAL_LAYERS, "premise: every global layer ran the per-document kernel"
     graphs = counters["stats"]["unique_graphs"]
-    assert graphs == 2 * len(sdpa_flex_sliding.flex_attention_calls(model)), f"{graphs} compiled graphs"
+    assert graphs == 4 * len(sdpa_flex_sliding.flex_attention_calls(model)), f"{graphs} compiled graphs"
 
 
 def _rms_normed(*shape, generator) -> torch.Tensor:
@@ -352,9 +352,9 @@ def test_gemma4_global_shapes_match_fp64_no_worse_than_sdpa():
     with (
         patch.object(sdpa_flex_sliding, "MATMUL_GLOBAL_BUDGET_BYTES", 0),
         patch.object(
-            sdpa_flex_sliding._VarlenCausalAttention,
-            "apply",
-            _counting(sdpa_flex_sliding._VarlenCausalAttention.apply, calls),
+            sdpa_flex_sliding,
+            "_varlen_causal_attention",
+            _counting(sdpa_flex_sliding._varlen_causal_attention, calls),
         ),
     ):
         out, _ = sdpa_flex_sliding.flex_sliding_attention(
@@ -411,11 +411,11 @@ def run(ctx) -> dict:
         "step3p7_single_document_full_layers_keep_sdpa",
         lambda: test_step3p7_matches_sdpa(_packed([300]), flex_calls=LAYERS // 2),
     )
-    # Each row runs alone, so every layer calls FlexAttention once per row.
+    # Batched FlexAttention runs the whole batch in one call per layer.
     record_check(
         checks,
         "step3p7_padded_matches_sdpa",
-        lambda: test_step3p7_matches_sdpa(_padded([260, 140]), flex_calls=2 * LAYERS),
+        lambda: test_step3p7_matches_sdpa(_padded([260, 140]), flex_calls=LAYERS),
     )
     record_check(checks, "real_shapes_match_fp64_no_worse_than_sdpa", test_real_shapes_match_fp64_no_worse_than_sdpa)
     record_check(checks, "documents_are_isolated_bitwise", test_documents_are_isolated_bitwise)

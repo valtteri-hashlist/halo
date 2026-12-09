@@ -2,6 +2,7 @@
 ``gradient_checkpointing_*`` lack the keywords transformers' trainer passes."""
 
 import inspect
+from contextlib import nullcontext
 
 import torch
 from sentence_transformers.base.model import BaseModel
@@ -11,6 +12,35 @@ from transformers import PreTrainedModel, PreTrainedTokenizerBase
 from halo.checkpoint.config_export import finalize_exported_config
 from halo.checkpoint.parallel.writing import save_pretrained_on_save_rank
 from halo.checkpoint.weights_source import config_schema_source, weights_read_at
+from halo.models.attention.sdpa_flex_sliding import SDPA_FLEX_SLIDING, packed_varlen_attention_context
+from halo.models.attention.selection import effective_attn_implementation, is_flash_attn_implementation
+from halo.models.segment_markers import document_ids, flattened_document_positions, segment_markers_for
+
+# Private key carried from fused multi-column losses to pool packed varlen hidden states directly.
+VARLEN_POOLING_KEY = "_halo_varlen_pooling"
+# Pooling modes that reduce packed ``[total_tokens, H]`` directly into ``[N_docs, 1, H]`` without scattering pads.
+VARLEN_DIRECT_POOLING_MODES = frozenset({"lasttoken", "cls", "mean"})
+# Extra feature keys that require the unmodified padded forward path.
+_UNSUPPORTED_VARLEN_KEYS = frozenset({"inputs_embeds", "position_ids", "token_type_ids", "cu_seq_lens_q"})
+
+
+def _pool_varlen_hidden(flat_hidden: torch.Tensor, cu_seq_lens: torch.Tensor, pooling_mode: str) -> torch.Tensor:
+    """Reduce flat ``[total_tokens, H]`` hidden states to ``[N_docs, 1, H]`` matching sentence-transformers' Pooling."""
+    if pooling_mode == "lasttoken":
+        indices = cu_seq_lens[1:].to(torch.long) - 1
+        return flat_hidden.index_select(0, indices).unsqueeze(1)
+    if pooling_mode == "cls":
+        indices = cu_seq_lens[:-1].to(torch.long)
+        return flat_hidden.index_select(0, indices).unsqueeze(1)
+    if pooling_mode == "mean":
+        lengths = cu_seq_lens.diff().to(torch.long)
+        segment_ids = torch.repeat_interleave(
+            torch.arange(lengths.numel(), device=flat_hidden.device, dtype=torch.long), lengths
+        )
+        summed = flat_hidden.new_zeros((lengths.numel(), flat_hidden.size(-1)))
+        summed.index_add_(0, segment_ids, flat_hidden)
+        return (summed / lengths.unsqueeze(1).to(flat_hidden.dtype)).unsqueeze(1)
+    raise ValueError(f"Unsupported varlen direct pooling mode: {pooling_mode!r}")
 
 
 class PreloadedTransformer(InputModule):
@@ -31,6 +61,7 @@ class PreloadedTransformer(InputModule):
         self.tokenizer = tokenizer
         self.max_seq_length = max_seq_length
         self.do_lower_case = do_lower_case
+        self._segment_markers = segment_markers_for(self.auto_model.config)
 
         forward_params = set(inspect.signature(self.auto_model.forward).parameters)
         self.model_forward_params = forward_params | {
@@ -40,7 +71,93 @@ class PreloadedTransformer(InputModule):
             "inputs_embeds",
         }
 
+    def supports_varlen_unpad(self) -> bool:
+        """True when the backbone isolates packed documents via varlen ``cu_seq_lens`` without extra hidden outputs."""
+        if getattr(self.auto_model.config, "output_hidden_states", False):
+            return False
+        attn_impl = effective_attn_implementation(self.auto_model.config)
+        return is_flash_attn_implementation(attn_impl) or attn_impl == SDPA_FLEX_SLIDING
+
+    def _run_varlen_backbone(
+        self,
+        input_ids: torch.Tensor,
+        position_ids: torch.Tensor,
+        cu_seq_lens: torch.Tensor,
+        max_length: int,
+        **kwargs,
+    ):
+        attn_impl = effective_attn_implementation(self.auto_model.config)
+        call_kwargs: dict[str, torch.Tensor | int | bool] = {
+            "input_ids": input_ids,
+            "position_ids": position_ids,
+            "use_cache": False,
+        }
+        if is_flash_attn_implementation(attn_impl):
+            call_kwargs["cu_seq_lens_q"] = call_kwargs["cu_seq_lens_k"] = cu_seq_lens
+            call_kwargs["max_length_q"] = call_kwargs["max_length_k"] = max_length
+        if self._segment_markers.seq_idx:
+            call_kwargs["seq_idx"] = document_ids(position_ids).to(torch.int32)
+        ctx = (
+            packed_varlen_attention_context(cu_seq_lens, max_length)
+            if attn_impl == SDPA_FLEX_SLIDING
+            else nullcontext()
+        )
+        with ctx:
+            return self.auto_model(**call_kwargs, **kwargs, return_dict=True)
+
+    def _forward_prepacked_varlen(self, features: dict[str, torch.Tensor], **kwargs) -> dict[str, torch.Tensor]:
+        cu_seq_lens = features.pop("cu_seq_lens_q")
+        features.pop("cu_seq_lens_k", None)
+        pooling_mode = features.pop(VARLEN_POOLING_KEY)
+        outputs = self._run_varlen_backbone(
+            features["input_ids"],
+            features["position_ids"],
+            cu_seq_lens,
+            int(features["max_length_q"]),
+            **kwargs,
+        )
+        pooled = _pool_varlen_hidden(outputs[0][0], cu_seq_lens, pooling_mode)
+        features["token_embeddings"] = pooled
+        features["attention_mask"] = torch.ones((pooled.size(0), 1), dtype=torch.long, device=pooled.device)
+        return features
+
+    def _try_forward_unpadded(self, features: dict[str, torch.Tensor], **kwargs) -> dict[str, torch.Tensor] | None:
+        if not self.supports_varlen_unpad() or any(k in features for k in _UNSUPPORTED_VARLEN_KEYS):
+            return None
+        input_ids = features.get("input_ids")
+        attention_mask = features.get("attention_mask")
+        if (
+            not isinstance(input_ids, torch.Tensor)
+            or not isinstance(attention_mask, torch.Tensor)
+            or input_ids.ndim != 2
+            or attention_mask.shape != input_ids.shape
+            or input_ids.size(1) < 2
+        ):
+            return None
+        mask_bool = attention_mask.bool()
+        lengths = mask_bool.sum(dim=1)
+        min_len = int(lengths.min().item())
+        total_real = int(lengths.sum().item())
+        if min_len < 1 or total_real == input_ids.numel():
+            return None
+        flat_input_ids = input_ids[mask_bool].unsqueeze(0)
+        position_ids = flattened_document_positions(attention_mask)
+        cu_seq_lens = torch.zeros(input_ids.size(0) + 1, dtype=torch.int32, device=input_ids.device)
+        cu_seq_lens[1:] = lengths.cumsum(0, dtype=torch.int32)
+        max_len = int(lengths.max().item())
+        outputs = self._run_varlen_backbone(flat_input_ids, position_ids, cu_seq_lens, max_len, **kwargs)
+        flat_hidden = outputs[0][0]
+        token_embeddings = flat_hidden.new_zeros((*input_ids.shape, flat_hidden.size(-1)))
+        token_embeddings[mask_bool] = flat_hidden
+        features["token_embeddings"] = token_embeddings
+        return features
+
     def forward(self, features: dict[str, torch.Tensor], **kwargs) -> dict[str, torch.Tensor]:
+        if VARLEN_POOLING_KEY in features:
+            return self._forward_prepacked_varlen(features, **kwargs)
+        unpadded = self._try_forward_unpadded(features, **kwargs)
+        if unpadded is not None:
+            return unpadded
         trans_features = {k: v for k, v in features.items() if k in self.model_forward_params}
         outputs = self.auto_model(**trans_features, **kwargs, return_dict=True)
 

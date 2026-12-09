@@ -63,14 +63,11 @@ FLEX_FAMILIES = {
     "gemma4_text",
     "laguna",
     "mistral",
-    "muse_glimmer",
-    "muse_spark",
     "olmo3",
     "step3p7",
 }
-# The families whose forward reaches the attention interface (DeepSeek-V4 runs eager). Muse Spark's fp32 gradients land
-# 1.2e-4 apart on this tiny model, round-off its post-expert norm amplifies: test_muse_spark_support.py compares at fp64.
-FORWARD_FAMILIES = sorted(FLEX_FAMILIES - {"deepseek_v4", "muse_spark"})
+# The families whose forward reaches the attention interface (DeepSeek-V4 runs eager).
+FORWARD_FAMILIES = sorted(FLEX_FAMILIES - {"deepseek_v4"})
 TILE = sdpa_flex_sliding._TILE
 
 
@@ -222,10 +219,10 @@ def _documents(lengths: list[int], pad: int = 0) -> torch.Tensor:
     return (document[:, None] == document[None]) & (positions[None] <= positions[:, None]) & real[:, None] & real
 
 
-def _dense_blocks(counts: torch.Tensor, indices: torch.Tensor, kv_blocks: int) -> torch.Tensor:
+def _dense_blocks(counts: torch.Tensor, indices: torch.Tensor, kv_blocks: int, row: int = 0) -> torch.Tensor:
     dense = torch.zeros(counts.shape[-1], kv_blocks, dtype=torch.bool)
-    for row, (count, order) in enumerate(zip(counts[0, 0], indices[0, 0], strict=True)):
-        dense[row, order[:count]] = True
+    for q_tile, (count, order) in enumerate(zip(counts[row, 0], indices[row, 0], strict=True)):
+        dense[q_tile, order[:count]] = True
     return dense
 
 
@@ -233,7 +230,7 @@ def _dense_blocks(counts: torch.Tensor, indices: torch.Tensor, kv_blocks: int) -
 def test_a_packed_full_mask_reduces_to_exactly_its_tiles(lengths, pad):
     mask = _documents(lengths, pad)
     seq = mask.shape[0]
-    (block_mask,) = sdpa_flex_sliding.row_block_masks(mask[None, None].clone())
+    block_mask = sdpa_flex_sliding.batch_block_mask(mask[None, None].clone())
     padded = torch.nn.functional.pad(mask, (0, -seq % TILE, 0, -seq % TILE))
     tiles = padded.view(padded.shape[0] // TILE, TILE, -1, TILE)
     kv_blocks = tiles.shape[2]
@@ -242,6 +239,29 @@ def test_a_packed_full_mask_reduces_to_exactly_its_tiles(lengths, pad):
     assert torch.equal(full, tiles.all(dim=(1, 3)))
     assert torch.equal(partial | full, tiles.any(dim=(1, 3)))
     assert not (partial & full).any()
+
+
+def test_batched_block_masks_reduce_per_row_and_broadcast_stride0():
+    rows = (_documents([200, 100]), _documents([128, 72], pad=100))
+    seq = rows[0].shape[0]
+    stacked = torch.stack(rows)[:, None]
+    batched = sdpa_flex_sliding.batch_block_mask(stacked)
+    assert batched is not None and batched.kv_num_blocks.shape[0] == 2
+    for row_idx, mask in enumerate(rows):
+        padded = torch.nn.functional.pad(mask, (0, -seq % TILE, 0, -seq % TILE))
+        tiles = padded.view(padded.shape[0] // TILE, TILE, -1, TILE)
+        kv_blocks = tiles.shape[2]
+        partial = _dense_blocks(batched.kv_num_blocks, batched.kv_indices, kv_blocks, row=row_idx)
+        full = _dense_blocks(batched.full_kv_num_blocks, batched.full_kv_indices, kv_blocks, row=row_idx)
+        assert torch.equal(full, tiles.all(dim=(1, 3)))
+        assert torch.equal(partial | full, tiles.any(dim=(1, 3)))
+    broadcast = rows[0][None, None].expand(3, 1, seq, seq)
+    assert broadcast.stride(0) == 0
+    bmask = sdpa_flex_sliding.batch_block_mask(broadcast)
+    assert bmask is not None and bmask.kv_num_blocks.shape[0] == 3
+    for row_idx in range(3):
+        assert torch.equal(bmask.kv_num_blocks[row_idx], bmask.kv_num_blocks[0])
+        assert torch.equal(bmask.kv_indices[row_idx], bmask.kv_indices[0])
 
 
 def _flex_serves(query, key, mask, window, *, value=None, scaling=0.125, module=None) -> bool:
@@ -307,7 +327,7 @@ def test_full_layer_flex_matches_per_document_attention():
     v = torch.randn(1, kv_heads, seq, dim, dtype=torch.float64, generator=generator)
     with torch.no_grad(), patch.object(sdpa_flex_sliding, "_compiled_flex", flex_attention):
         out = sdpa_flex_sliding._block_sparse_attention(
-            q, k, v, sdpa_flex_sliding.row_block_masks(mask[None, None]), 0.2
+            q, k, v, sdpa_flex_sliding.batch_block_mask(mask[None, None]), 0.2
         )
     expected, start = [], 0
     for n in lengths:
@@ -331,13 +351,18 @@ def _as_the_kernel_reads(block_mask: BlockMask) -> BlockMask:
     """As the compiled kernel reads: a full tile whole, a partial tile through the function, any other tile not at all.
     Uncompiled FlexAttention evaluates the function alone, which would hide a wrong tile list."""
     kv_blocks = block_mask.kv_indices.shape[-1]
-    partial = _dense_blocks(block_mask.kv_num_blocks, block_mask.kv_indices, kv_blocks)
-    full = _dense_blocks(block_mask.full_kv_num_blocks, block_mask.full_kv_indices, kv_blocks)
+    batch = block_mask.kv_num_blocks.shape[0]
+    partial = torch.stack(
+        [_dense_blocks(block_mask.kv_num_blocks, block_mask.kv_indices, kv_blocks, r) for r in range(batch)]
+    )
+    full = torch.stack(
+        [_dense_blocks(block_mask.full_kv_num_blocks, block_mask.full_kv_indices, kv_blocks, r) for r in range(batch)]
+    )
     mask_mod = block_mask.mask_mod
 
     def read(b, h, q_idx, kv_idx):
         q_tile, kv_tile = q_idx // TILE, kv_idx // TILE
-        return full[q_tile, kv_tile] | (partial[q_tile, kv_tile] & mask_mod(b, h, q_idx, kv_idx))
+        return full[b, q_tile, kv_tile] | (partial[b, q_tile, kv_tile] & mask_mod(b, h, q_idx, kv_idx))
 
     return BlockMask.from_kv_blocks(
         block_mask.kv_num_blocks,
@@ -390,7 +415,7 @@ def test_the_flex_model_matches_the_sdpa_model(family, batch, lengths):
     ):
         loss, grads = _loss_and_grads(candidate, inputs)
     ref_loss, ref_grads = _loss_and_grads(reference, inputs)
-    assert len(calls) == text_config.num_hidden_layers * inputs["input_ids"].shape[0]
+    assert len(calls) == text_config.num_hidden_layers
     torch.testing.assert_close(loss, ref_loss, rtol=1e-5, atol=1e-6)
     assert grads.keys() == ref_grads.keys()
     for name, grad in ref_grads.items():

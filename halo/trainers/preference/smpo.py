@@ -14,6 +14,7 @@ takes raw message rows plus ``images``, processed in the collator, and excludes 
 
 import logging
 from collections.abc import Callable
+from contextlib import nullcontext
 from typing import Any, Literal
 
 import torch
@@ -42,7 +43,11 @@ from halo.kernels.logprobs import LABEL_IGNORE_INDEX, next_token_logprobs, token
 from halo.model_loading.parallel.peft_setup import peft_bf16_autocast, prepare_policy_model
 from halo.model_loading.parallel.whole_model import resolve_trainer_model
 from halo.model_loading.tokenizer_setup import resolve_tokenizer
+from halo.models.attention.sdpa_flex_sliding import SDPA_FLEX_SLIDING, packed_varlen_attention_context
 from halo.models.attention.selection import effective_attn_implementation, is_flash_attn_implementation
+from halo.models.introspection.module_tree import hidden_state_backbone
+from halo.models.introspection.unwrapping import base_transformers_model
+from halo.models.moe.config_fields import resolve_active_router_aux_loss_coef
 from halo.models.segment_markers import (
     SegmentMarkers,
     document_ids,
@@ -53,6 +58,8 @@ from halo.models.segment_markers import (
 from halo.runtime.ranks import is_global_main_process
 from halo.trainers.construction.trainer_rules import reject_cp_packed_collator
 from halo.trainers.distributed_trainer import DistributedTrainerMixin
+from halo.trainers.head_projection import resolve_output_embedding
+from halo.trainers.hidden_state_forward import HiddenStateForwardMixin
 from halo.trainers.loop.evaluation import split_rows_head, split_rows_mean
 from halo.trainers.metrics.stored_metrics import StoredMetricsMixin
 from halo.trainers.parallelism.pipeline_loss_adapter import PipelineLossAdapter
@@ -130,7 +137,7 @@ def _side_statistics(
     }
 
 
-class SMPOTrainer(StoredMetricsMixin, DistributedTrainerMixin, Trainer):
+class SMPOTrainer(StoredMetricsMixin, HiddenStateForwardMixin, DistributedTrainerMixin, Trainer):
     _tag_names = ["trl", "smpo", "smooth-margin-po"]
 
     SUPPORTS_CP = True
@@ -340,6 +347,9 @@ class SMPOTrainer(StoredMetricsMixin, DistributedTrainerMixin, Trainer):
                 )
             return self._forward_padding_free(model, input_ids, attention_mask, labels, num_chosen)
 
+        if self._can_packed_chunked_forward(model, vision_inputs):
+            return self._forward_packed_chunked(model, input_ids, attention_mask, labels, num_chosen)
+
         cp_config = self.cp_config
         logits = model(input_ids=input_ids, attention_mask=attention_mask, use_cache=False, **vision_inputs).logits
 
@@ -471,6 +481,130 @@ class SMPOTrainer(StoredMetricsMixin, DistributedTrainerMixin, Trainer):
         # The dataloader mixin's union of required_dataset_columns sits below this override in the MRO; unchained, a
         # collator input would be pruned here alone.
         super()._set_signature_columns_if_needed()
+
+    def _can_packed_chunked_forward(self, model: nn.Module, vision_inputs: dict[str, torch.Tensor]) -> bool:
+        """True when text-only SMPO can pack non-pad tokens into one varlen backbone forward and score only completion
+        tokens through the chunked output head, eliminating padding compute and full-vocab logits materialization."""
+        if (
+            vision_inputs
+            or self.cp_config is not None
+            or self.parallelism_config.tp_size > 1
+            or self.parallelism_config.expert_tp_size > 1
+            or self.parallelism_config.pp_size > 1
+        ):
+            return False
+        base = base_transformers_model(model)
+        if getattr(base, "is_loaded_in_4bit", False) or getattr(base, "is_loaded_in_8bit", False):
+            return False
+        if resolve_active_router_aux_loss_coef(base) > 0:
+            return False
+        if hidden_state_backbone(base) is None:
+            return False
+        attn_impl = effective_attn_implementation(base.config)
+        return is_flash_attn_implementation(attn_impl) or attn_impl == SDPA_FLEX_SLIDING
+
+    def _forward_packed_chunked(
+        self,
+        model: nn.Module,
+        input_ids: torch.Tensor,
+        attention_mask: torch.Tensor,
+        labels: torch.Tensor,
+        num_chosen: int,
+    ) -> dict[str, torch.Tensor]:
+        """Exact packed ``[1, total_non_pad]`` backbone forward + completion-only chunked head scoring."""
+        mask_bool = attention_mask.bool()
+        lengths = mask_bool.sum(dim=1)
+        if int(lengths.min().item()) < 1:
+            return self._forward_padding_free(model, input_ids, attention_mask, labels, num_chosen)
+        flat_input_ids = input_ids[mask_bool].unsqueeze(0)
+        flat_labels = labels[mask_bool].unsqueeze(0)
+        position_ids = flattened_document_positions(attention_mask)
+        cu_seq_lens = torch.zeros(input_ids.size(0) + 1, dtype=torch.int32, device=input_ids.device)
+        cu_seq_lens[1:] = lengths.cumsum(0, dtype=torch.int32)
+        max_len = int(lengths.max().item())
+
+        module = self.accelerator.unwrap_model(model)
+        return self._redirect_hidden_state_forward(
+            model,
+            module,
+            self._packed_chunked_inner,
+            module,
+            flat_input_ids,
+            position_ids,
+            cu_seq_lens,
+            max_len,
+            flat_labels,
+            num_chosen,
+        )
+
+    def _packed_chunked_inner(
+        self,
+        model: nn.Module,
+        flat_input_ids: torch.Tensor,
+        position_ids: torch.Tensor,
+        cu_seq_lens: torch.Tensor,
+        max_len: int,
+        flat_labels: torch.Tensor,
+        num_chosen: int,
+    ) -> dict[str, torch.Tensor]:
+        base = base_transformers_model(model)
+        backbone = hidden_state_backbone(base)
+        attn_impl = effective_attn_implementation(base.config)
+        backbone_kwargs: dict[str, Any] = {"input_ids": flat_input_ids, "position_ids": position_ids}
+        if is_flash_attn_implementation(attn_impl):
+            backbone_kwargs["cu_seq_lens_q"] = backbone_kwargs["cu_seq_lens_k"] = cu_seq_lens
+            backbone_kwargs["max_length_q"] = backbone_kwargs["max_length_k"] = max_len
+        if self._segment_markers.seq_idx:
+            backbone_kwargs["seq_idx"] = document_ids(position_ids).to(torch.int32)
+        mask_ctx = (
+            packed_varlen_attention_context(cu_seq_lens, max_len) if attn_impl == SDPA_FLEX_SLIDING else nullcontext()
+        )
+        with self.accelerator.autocast(), mask_ctx:
+            flat_hidden = self._backbone_last_hidden_state(backbone, **backbone_kwargs)
+
+        shift_labels = flat_labels[0, 1:]
+        flat_mask = (shift_labels != LABEL_IGNORE_INDEX) & (position_ids[0, 1:] != 0)
+        shift_seq_idx = document_ids(position_ids[0])[1:]
+        is_chosen = shift_seq_idx < num_chosen
+        valid_pos = flat_mask.nonzero(as_tuple=True)[0]
+        num_seqs = 2 * num_chosen
+
+        head = resolve_output_embedding(base, self._head_transform(base)).projector()
+        if valid_pos.numel() > 0:
+            targets = shift_labels.index_select(0, valid_pos)
+            head_inputs = head.head_inputs_at(flat_hidden[:, :-1], valid_pos)
+            comp_logps, comp_logit_mean = head.logprobs_and_logit_mean(head_inputs, targets, 1.0)
+            flat_logps = comp_logps.new_zeros(shift_labels.shape).scatter(0, valid_pos, comp_logps)
+            chosen_comp = is_chosen.index_select(0, valid_pos)
+            rejected_comp = ~chosen_comp
+            mean_chosen_logits = (comp_logit_mean * chosen_comp).sum() / chosen_comp.sum(dtype=torch.float32).clamp(
+                min=1
+            )
+            mean_rejected_logits = (comp_logit_mean * rejected_comp).sum() / rejected_comp.sum(
+                dtype=torch.float32
+            ).clamp(min=1)
+        else:
+            zero = flat_hidden.sum() * 0.0
+            flat_logps = zero.new_zeros(shift_labels.shape, dtype=torch.float32)
+            mean_chosen_logits = zero.detach().float()
+            mean_rejected_logits = zero.detach().float()
+
+        flat_nll = -flat_logps
+        flat_logps = self.objective.clip_log_probs(flat_logps, flat_mask, is_chosen)
+
+        logp_sums = flat_logps.new_zeros(num_seqs).scatter_add_(0, shift_seq_idx, flat_logps)
+        token_counts = flat_logps.new_zeros(num_seqs).scatter_add_(0, shift_seq_idx, flat_mask.to(flat_logps.dtype))
+        seq_logps = cp_global_mean(logp_sums, token_counts, None)
+
+        chosen_valid, rejected_valid = flat_mask & is_chosen, flat_mask & ~is_chosen
+        return {
+            "chosen_logps": seq_logps[:num_chosen],
+            "rejected_logps": seq_logps[num_chosen:],
+            "mean_chosen_logits": mean_chosen_logits,
+            "mean_rejected_logits": mean_rejected_logits,
+            "chosen_sft_loss": cp_global_mean((flat_nll * chosen_valid).sum(), chosen_valid.sum(), None),
+            "rejected_sft_loss": cp_global_mean((flat_nll * rejected_valid).sum(), rejected_valid.sum(), None),
+        }
 
     def _forward_padding_free(
         self,

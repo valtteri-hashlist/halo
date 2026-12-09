@@ -6,7 +6,7 @@ import inspect
 import json
 import logging
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from functools import partial
 from typing import Any
 
@@ -20,6 +20,7 @@ from sentence_transformers import SentenceTransformer, SentenceTransformerTraine
 from sentence_transformers.base.sampler import NoDuplicatesBatchSampler
 from sentence_transformers.sentence_transformer import losses
 from sentence_transformers.sentence_transformer.evaluation import SentenceEvaluator
+from sentence_transformers.sentence_transformer.modules import Pooling
 from torch.utils.data import DataLoader
 from transformers import PreTrainedTokenizerBase
 from transformers.data.data_collator import DataCollator
@@ -52,6 +53,7 @@ from halo.log import warn_once
 from halo.models.forward_capture import capturing_forward_outputs
 from halo.models.introspection.unwrapping import unwrap_framework_wrappers
 from halo.models.peft_adapters import has_adapter_layers, lora_fold_targets
+from halo.models.segment_markers import flattened_document_positions
 from halo.runtime.collectives import broadcast_from_rank0
 from halo.runtime.consensus import barrier_on_exit
 from halo.runtime.dtensor import gather_full_tensors
@@ -73,6 +75,8 @@ from halo.trainers.embedding.injected_lora import (
     trainable_tensors,
 )
 from halo.trainers.embedding.preloaded_transformer import (
+    VARLEN_DIRECT_POOLING_MODES,
+    VARLEN_POOLING_KEY,
     PreloadedTransformer,
     patch_sentence_transformer_gradient_checkpointing,
 )
@@ -81,10 +85,79 @@ logger = logging.getLogger(__name__)
 
 # Rows per text group the embedding metrics read: their similarity ranking is quadratic in it.
 _METRIC_MAX_SAMPLES = 256
+# Extra feature keys that disqualify fused multi-column varlen packing.
+_DISQUALIFYING_PACK_KEYS = frozenset({"inputs_embeds", "position_ids", "token_type_ids", "cu_seq_lens_q"})
+
+
+class PackedMultipleNegativesRankingLoss(losses.MultipleNegativesRankingLoss):
+    """MNRL that packs all text columns into one unpadded varlen backbone forward when the pipeline supports it,
+    halving distributed collectives and removing all padding tokens with identical embeddings and gradients."""
+
+    def _try_pack_columns(
+        self, sentence_features: list[dict[str, torch.Tensor]]
+    ) -> tuple[dict[str, Any], list[int]] | None:
+        if len(sentence_features) < 2:
+            return None
+        pipeline = unwrap_framework_wrappers(self.model)
+        if not isinstance(pipeline, SentenceTransformer) or len(pipeline) < 2:
+            return None
+        transformer, pooling = pipeline[0], pipeline[1]
+        if not isinstance(transformer, PreloadedTransformer) or not isinstance(pooling, Pooling):
+            return None
+        pooling_mode = pooling.pooling_mode
+        if pooling_mode not in VARLEN_DIRECT_POOLING_MODES or not transformer.supports_varlen_unpad():
+            return None
+        flat_ids: list[torch.Tensor] = []
+        flat_pos: list[torch.Tensor] = []
+        all_lengths: list[torch.Tensor] = []
+        group_sizes: list[int] = []
+        for sf in sentence_features:
+            if any(k in sf for k in _DISQUALIFYING_PACK_KEYS):
+                return None
+            ids, mask = sf.get("input_ids"), sf.get("attention_mask")
+            if (
+                not isinstance(ids, torch.Tensor)
+                or not isinstance(mask, torch.Tensor)
+                or ids.ndim != 2
+                or mask.shape != ids.shape
+            ):
+                return None
+            mask_bool = mask.bool()
+            lengths = mask_bool.sum(dim=1)
+            if int(lengths.min().item()) < 1:
+                return None
+            flat_ids.append(ids[mask_bool])
+            flat_pos.append(flattened_document_positions(mask)[0])
+            all_lengths.append(lengths)
+            group_sizes.append(ids.size(0))
+        cat_lengths = torch.cat(all_lengths, dim=0)
+        cu_seq_lens = torch.zeros(cat_lengths.numel() + 1, dtype=torch.int32, device=cat_lengths.device)
+        cu_seq_lens[1:] = cat_lengths.cumsum(0, dtype=torch.int32)
+        max_len = int(cat_lengths.max().item())
+        packed: dict[str, Any] = {
+            "input_ids": torch.cat(flat_ids, dim=0).unsqueeze(0),
+            "position_ids": torch.cat(flat_pos, dim=0).unsqueeze(0),
+            "cu_seq_lens_q": cu_seq_lens,
+            "cu_seq_lens_k": cu_seq_lens,
+            "max_length_q": max_len,
+            "max_length_k": max_len,
+            VARLEN_POOLING_KEY: pooling_mode,
+        }
+        return packed, group_sizes
+
+    def forward(self, sentence_features: Iterable[dict[str, torch.Tensor]], labels: torch.Tensor) -> torch.Tensor:
+        features_list = list(sentence_features)
+        packed_result = self._try_pack_columns(features_list)
+        if packed_result is None:
+            return super().forward(features_list, labels)
+        packed, group_sizes = packed_result
+        all_embeddings = self.model(packed)["sentence_embedding"]
+        reps = list(all_embeddings.split(group_sizes, dim=0))
+        return self.compute_loss_from_embeddings(reps, labels)
 
 
 LOSS_REGISTRY: dict[str, type] = {
-    "mnrl": losses.MultipleNegativesRankingLoss,
+    "mnrl": PackedMultipleNegativesRankingLoss,
     "cached_mnrl": losses.CachedMultipleNegativesRankingLoss,
     "cosent": losses.CoSENTLoss,
     "angle": losses.AnglELoss,

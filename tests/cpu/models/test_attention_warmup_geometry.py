@@ -237,7 +237,7 @@ def test_a_flex_warmed_model_compiles_nothing_on_its_first_rows(build):
         mock.patch.object(sdpa_flex_sliding, "_compiled_flex", _traced_flex(calls)),
     ):
         warm_flex_sliding_kernels(model, dtype=torch.bfloat16, device=torch.device("cpu"))
-        assert len(calls) == 2 * len(flex_attention_calls(model))  # each call, training and forward-only
+        assert len(calls) == 4 * len(flex_attention_calls(model))  # each call, B=1 and B>1, training and forward-only
         with (
             mock.patch.object(torch._dynamo.config, "error_on_recompile", True),
             mock.patch.dict(ALL_ATTENTION_FUNCTIONS._global_mapping, {flex: flex_sliding_on_cpu}),
