@@ -81,9 +81,12 @@ finetune:
     competition/halo_rtl/configs/ministral3-14b-rtl-causal-sdpg-turn-causal.yaml
     train_clean_v3_324.jsonl ./outputs/ft-mistral
   dataset: "https://huggingface.co/datasets/valtteri-hashlist/halo-rtl-cleanroom"
-  dataset_code: "competition/halo_rtl/halo_rtl/generator.py"
+  dataset_code: "competition/halo_rtl/scripts/expand_hard_curriculum.py"
   generated_with:
-    - "clean-room procedural RTL generator (competition/halo_rtl/halo_rtl/generator.py) verified by Verilator 5.020, Icarus Verilog 12.0, and Yosys 0.33"
+    - "Baseten: DeepSeek-V4.1-Flash-1017-Fast"
+    - "Baseten: GLM-5.3-Fast"
+    - "Baseten: openai/gpt-oss-120b"
+    - "Nebius: openai/gpt-oss-120b"
   eval_command: >-
     bash competition/halo_rtl/scripts/repro_eval_ministral3.sh
     valtteri-hashlist/halo-ministral-3-14b-causal-sdpg-rtl ./outputs/eval-ministral3 4096
@@ -92,8 +95,9 @@ finetune:
 
 partner:
   used: >-
-    Nebius Token Factory (openai/gpt-oss-120b) for post-hoc blind pairwise trajectory judging on M1 and M3, White
-    Circle API anti-Goodhart RTL policies for pass auditing, and Baseten sandbox verification.
+    Nebius Token Factory (openai/gpt-oss-120b) for clean-room RTL synthesis and post-hoc blind pairwise
+    trajectory judging on M1 and M3, White Circle API anti-Goodhart RTL policies for pass auditing, and Baseten
+    Model API and sandbox verification for clean-room RTL synthesis and EDA checks.
   url: ""
   video: ""
 
@@ -122,7 +126,12 @@ agents:
 notes: >-
   Private HuggingFace adapter repo and final_review remain gated until owner approval before the Dec 13 cutoff.
   The adapter targets only language-model projections. vLLM serves no runtime LoRA on the mistral3 composite, so
-  repro_eval_ministral3.sh merges it into the BF16 base before serving.
+  repro_eval_ministral3.sh merges it into the BF16 base before serving on vLLM port 8000 and running eval. Dataset synthesis uses
+  competition/halo_rtl/scripts/{synth_rtl_tasks,expand_blueprints,expand_hard_curriculum,dedup_audit}.py.
+  Exact paired breakdown: same-route base 33/342 with 91/114 dead-start 0/3 tasks (1-bit Steps 1 to 9 mostly
+  1.00 degenerate); Arm 2 vs base W/T/L=35/73/6 [+10.23, +22.22], ood_family Arm 2 vs 1-bit +7.41 pts p=0.0617;
+  Arm 2 vs 1-bit W/T/L=18/83/13 [-0.88, +9.06]; set_q Arm 2 vs base [+5.00, +13.62]; rounded tokens/ep base
+  69,839, 1-bit 64,490, Turn-Causal 58,312, completion tokens 6,838 -> 5,376 tokens/ep.
 limitations: >-
   Turn-Causal Env-SDPG beats same-route base by +16.08 pts overall (p<0.0001) and +9.17 pts on the preregistered
   fresh set (p<0.0001), and beats Hub mistral-route base by +14.04 pts (p<0.0001) and +8.89 pts (p=0.0001). Its
