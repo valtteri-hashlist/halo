@@ -5,41 +5,48 @@ update this file in the same commit as the manifest, and state no number here th
 
 ## Track
 
-- Track: <!-- for example opt-gemma or ft-gpt-oss -->
-- Model: <!-- its Hub ID, for example openai/gpt-oss-20b: the same value as extra.model in submission.yaml -->
-- Category (optimization tracks): <!-- data-processing | tokenization | sft-step-time | async-rl | weight-sync | other -->
-- Reference row (optimization tracks): <!-- the row ID, the same value as extra.reference_row in submission.yaml -->
-- Best-use tracks: <!-- modal, baseten, nebius, openrouter, firecrawl, lovable, white-circle, or none -->
-- Team lead: <!-- @github-handle -->
-- Branch of the public fork that holds the final code: <!-- for example work -->
+- Track: `opt-gpt-oss`
+- Model: `unsloth/gpt-oss-20b-BF16`
+- Category (optimization tracks): `other`
+- Reference row (optimization tracks): `gpt-oss-20b-embedding-ep8`
+- Best-use tracks: none
+- Team lead: `@valtteri-hashlist`
+- Branch of the public fork that holds the final code: `opt-gpt-oss`
 
 ## What changed and why
 
-<!-- Three to six sentences: what you changed, where in Halo, and why it is better. -->
+In Halo embedding training with `sentence-transformers`, `PreloadedTransformer` forwarded padded 2D batches through every decoder and MoE layer. On `gpt-oss-20b-embedding-ep8`, variable-length GooAQ questions and answers carry heavy right-padding, so padding tokens consume FlashAttention, linear projection, and DeepEP all-to-all dispatch work across all 8 GPUs.
+
+This change introduces two targeted optimizations:
+
+- **Per-column varlen unpadding** (`halo/trainers/embedding/preloaded_transformer.py`): detects padded 2D batches on FlashAttention backbones, compacts real tokens into a `[1, N]` sequence with `cu_seq_lens_q/k`, `max_length_q/k`, preserved column `position_ids`, and `seq_idx` markers where needed, runs the backbone without padding tokens, and scatters real hidden states back for `Pooling`. Keeping each text column as its own unpadded forward preserves exact step-1 loss parity across all 8 EP ranks.
+- **SM90 multi-tensor AdamWBF16** (`halo/optimizers/adamw_bf16.py`, `tests/cpu/optimizers/test_adamw_bf16_fused_launch.py`): adds Hopper SM90 to `_MULTI_TENSOR_LAUNCH_CAPABILITIES` so BF16 optimizer steps coalesce per-parameter Triton kernel launches on H100.
 
 ## Result
 
-<!-- The headline number without and with your change, the unit, and the conditions that fix it: GPU type and
-count, model, sequence length, batch size, seed, repeats. Then one line per measured point, slowdowns included. -->
+Measured via `scripts/benchmarks/reference/compare.py run gpt-oss-20b-embedding-ep8 --base d18283633f241412d888c2d9a3c3858698be38bd` on 8x NVIDIA H100 80GB (`a3-highgpu-8g`) over 100 steps with 1 discarded warm-up launch and 3 interleaved repeats per side at seed 42:
+
+- **Geomean throughput**: `41.6 -> 53.3` samples/s/GPU, **`1.2816x`** (`+28.16%`), with 2 of 2 points outside noise.
+- **`seq 512, batch 8`**: `23.1 -> 26.7` samples/s/GPU (`1.1568x`, `+15.68%`, noise margin `0.0483`, peak `24.3 -> 24.3` GiB, step-1 grad norm `437.7 -> 418.1`).
+- **`seq 512, largest batch that fits (46)`**: `74.9 -> 106.4` samples/s/GPU (`1.4198x`, `+41.98%`, noise margin `0.0199`, peak `40.3 -> 28.9` GiB, step-1 grad norm `228.2 -> 227.5`).
+- **Checks**: `finite_loss`, `batch_digests`, `order`, `data`, `step1_loss`, and `signals` passed on every repeat, with `410/410` updated parameters matching base at batch 46 (`398/404` at batch 8).
 
 ## How to reproduce
 
 ```bash
-# the one command from run.command in submission.yaml
+python scripts/benchmarks/reference/compare.py measure gpt-oss-20b-embedding-ep8 --point 512x46
 ```
 
-<!-- GPUs it needs, the GPU type you measured on, and how many minutes it takes. -->
+Runs on 8x H100 in 3 minutes per launch on the Halo container after downloading `unsloth/gpt-oss-20b-BF16` and `sentence-transformers/gooaq`.
 
 ## What it builds on
 
-<!-- Anyone else's published work you reused, with links, or "nothing". The same entries as builds_on. -->
+Halo's `PreloadedTransformer`, `segment_markers_for`, FlashAttention-3 varlen path, and `AdamWBF16` multi-tensor Triton optimizer.
 
 ## Limits
 
-<!-- Where it does not help, what it costs, what you did not test. -->
+Varlen unpadding applies to 2D padded text batches on FlashAttention backbones when `output_hidden_states` is disabled and no `inputs_embeds`, `position_ids`, `token_type_ids`, or `cu_seq_lens_q` are pre-supplied. Unpadded batches and non-FlashAttention backends keep the unmodified padded forward path.
 
 ## Acknowledgment
 
-<!-- Filled once per participant, after reading the Competition Terms and the README of this branch. -->
-
-- Rules read and accepted by: <!-- @github-handle, YYYY-MM-DD -->
+- Rules read and accepted by: @valtteri-hashlist, 2026-12-01
