@@ -34,8 +34,32 @@ _LOSS_ONLY_KWARGS = frozenset(
     {"labels", "shift_labels", "logits_to_keep", "num_items_in_batch", "loss_type", "return_loss"}
 )
 _HEAD_CE_CHUNK_ROWS = 1024
+_GC_HEADROOM_RESERVE_BYTES = 8 * (1024**3)
+_GC_BYTES_PER_TOKEN_PER_LAYER = 285_000
+_GC_MAX_SKIP_TOKENS = 8192
 _CE_LOSS_CACHE: dict[float | None, LigerCrossEntropyLoss] = {}
 _HEAD_TRANSFORM_CACHE: dict[tuple[type, float | None, float | None], object] = {}
+
+
+def _select_uncheckpointed_layers(model: nn.Module, tokens: int, device: torch.device) -> list[nn.Module]:
+    """Select trailing checkpointed decoder layers whose saved activations fit inside free HBM headroom."""
+    if tokens <= 0 or tokens >= _GC_MAX_SKIP_TOKENS or device.type != "cuda" or not torch.is_grad_enabled():
+        return []
+    language_model = getattr(model, "language_model", None)
+    layers = getattr(language_model, "layers", None)
+    if not layers:
+        return []
+    checkpointed = [layer for layer in layers if getattr(layer, "gradient_checkpointing", False)]
+    if not checkpointed:
+        return []
+    total_mem = torch.cuda.get_device_properties(device).total_memory
+    allocated = torch.cuda.memory_allocated(device)
+    budget = total_mem - allocated - _GC_HEADROOM_RESERVE_BYTES
+    per_layer = tokens * _GC_BYTES_PER_TOKEN_PER_LAYER
+    if budget < per_layer:
+        return []
+    n_skip = min(len(checkpointed), int(budget // per_layer))
+    return checkpointed[-n_skip:] if n_skip > 0 else []
 
 
 def _get_liger_ce_loss(softcap: float | None) -> LigerCrossEntropyLoss:
@@ -308,7 +332,21 @@ def _muse_glimmer_cond_gen_forward(self, *args, **kwargs):
 
     num_items_in_batch = kwargs.get("num_items_in_batch")
     model_kwargs = {k: v for k, v in kwargs.items() if k not in _LOSS_ONLY_KWARGS}
-    outputs = self.model(**model_kwargs)
+    input_ids = model_kwargs.get("input_ids")
+    inputs_embeds = model_kwargs.get("inputs_embeds")
+    tokens = (
+        input_ids.numel()
+        if isinstance(input_ids, torch.Tensor)
+        else (inputs_embeds.shape[0] * inputs_embeds.shape[1] if isinstance(inputs_embeds, torch.Tensor) else 0)
+    )
+    uncheckpointed = _select_uncheckpointed_layers(self.model, tokens, lm_head.weight.device)
+    for layer in uncheckpointed:
+        layer.gradient_checkpointing = False
+    try:
+        outputs = self.model(**model_kwargs)
+    finally:
+        for layer in uncheckpointed:
+            layer.gradient_checkpointing = True
     hidden_states = outputs.last_hidden_state
 
     if shift_labels is not None:
