@@ -427,7 +427,14 @@ class LogprobScoringMixin(HiddenStateForwardMixin):
             raise RuntimeError("Packed micro-batches score no completion term for a loss that needs one.")
         spans, n_comps = self._row_spans_for(attention_mask, logits_to_keep)
         widths = [max(n_comp, 1) for n_comp in n_comps]
-        rows = build_packed_rows(input_ids, spans, widths, segment_markers_for(unwrapped_model.config))
+        preserve_col_pos = effective_attn_implementation(unwrapped_model.config) == SDPA_FLEX_SLIDING
+        rows = build_packed_rows(
+            input_ids,
+            spans,
+            widths,
+            segment_markers_for(unwrapped_model.config),
+            preserve_column_positions=preserve_col_pos,
+        )
         hidden = self._packed_hidden_state(unwrapped_model, rows)
         completion_ids = self._scored_targets(input_ids[:, -logits_to_keep:], slice(None))
         targets = torch.cat([row_ids[:width] for row_ids, width in zip(completion_ids, widths, strict=True)])

@@ -15,6 +15,7 @@ step's denominator."""
 
 import logging
 from collections.abc import Callable
+from contextlib import contextmanager
 from typing import Any, Union
 
 import datasets
@@ -298,17 +299,16 @@ class OfflineGRPOTrainer(
             return False
         return True
 
-    def _packed_hidden_state(self, unwrapped_model, rows):
-        """Skip gradient checkpointing on trailing layers when packed activations fit inside free HBM headroom.
+    @contextmanager
+    def _selective_gradient_checkpointing(self, unwrapped_model, tokens: int, device: torch.device):
+        """Skip gradient checkpointing on trailing layers when activations fit inside free HBM headroom.
         Under distributed execution every rank agrees on the minimum skip count so EP collectives stay aligned."""
         backbone = backbone_with_layers(unwrapped_model)
         layers = getattr(backbone, "layers", None)
-        device = rows.input_ids.device
         uncheckpointed: list[nn.Module] = []
         if layers and device.type == "cuda" and torch.is_grad_enabled():
             checkpointed = [layer for layer in layers if getattr(layer, "gradient_checkpointing", False)]
             hidden_size = int(get_config_field(unwrapped_model.config, "hidden_size") or 0)
-            tokens = rows.input_ids.shape[1]
             if checkpointed and hidden_size > 0 and tokens > 0:
                 total_mem = torch.cuda.get_device_properties(device).total_memory
                 allocated = torch.cuda.memory_allocated(device)
@@ -326,10 +326,20 @@ class OfflineGRPOTrainer(
         for layer in uncheckpointed:
             layer.gradient_checkpointing = False
         try:
-            return super()._packed_hidden_state(unwrapped_model, rows)
+            yield
         finally:
             for layer in uncheckpointed:
                 layer.gradient_checkpointing = True
+
+    def _packed_hidden_state(self, unwrapped_model, rows):
+        with self._selective_gradient_checkpointing(unwrapped_model, rows.input_ids.shape[1], rows.input_ids.device):
+            return super()._packed_hidden_state(unwrapped_model, rows)
+
+    def _backbone_hidden_state(self, unwrapped_model, input_ids, attention_mask, logits_to_keep, **vision_inputs):
+        with self._selective_gradient_checkpointing(unwrapped_model, input_ids.numel(), input_ids.device):
+            return super()._backbone_hidden_state(
+                unwrapped_model, input_ids, attention_mask, logits_to_keep, **vision_inputs
+            )
 
     def _configure_objective(self, args: OfflineGRPOConfig, tokenizer) -> None:
         """The loss-type and PG dispatches branch on these strings, so they are refused here rather than at the first
