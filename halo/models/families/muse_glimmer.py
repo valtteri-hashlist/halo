@@ -34,8 +34,8 @@ _LOSS_ONLY_KWARGS = frozenset(
     {"labels", "shift_labels", "logits_to_keep", "num_items_in_batch", "loss_type", "return_loss"}
 )
 _HEAD_CE_CHUNK_ROWS = 1024
-_GC_HEADROOM_RESERVE_BYTES = 8 * (1024**3)
-_GC_BYTES_PER_TOKEN_PER_LAYER = 285_000
+_GC_HEADROOM_RESERVE_BYTES = 9 * (1024**3)
+_GC_BYTES_PER_TOKEN_PER_LAYER = 330_000
 _GC_MAX_SKIP_TOKENS = 8192
 _CE_LOSS_CACHE: dict[float | None, LigerCrossEntropyLoss] = {}
 _HEAD_TRANSFORM_CACHE: dict[tuple[type, float | None, float | None], object] = {}
