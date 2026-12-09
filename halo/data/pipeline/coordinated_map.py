@@ -503,7 +503,10 @@ def coordinated_pack(
         global _FORK_PACK_STATE
         if not len(dataset):  # inside the work, so a rank's empty shard raises on every rank
             raise ValueError(f"Cannot pack the {split} split: it has no rows.")
-        table = documents.data if getattr(documents, "_indices", None) is None else documents.with_format("arrow")[:]
+        raw_table = (
+            documents.data if getattr(documents, "_indices", None) is None else documents.with_format("arrow")[:]
+        )
+        table = getattr(raw_table, "table", raw_table)
         starts = list(range(0, len(table), _PACK_BATCH_ROWS))
         workers = max(1, min(num_proc, len(starts)))
         if workers > 1 and len(starts) > 1 and len(table) >= _FORK_PACK_MIN_ROWS and _can_fork_pack(workers):

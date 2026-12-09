@@ -294,26 +294,18 @@ def _ids_to_arrow(ids_batch: list[list[int]], lengths: list[int], *, include_mas
 
 
 def _fork_tokenize_slice(bounds: tuple[int, int]) -> str:
-    """Encode ``text_col[start:end]`` single-threaded in Rust (fork-safe, GIL-free across workers) into an IPC shard."""
+    """Encode ``text_col[start:end]`` in Rust ``encode_batch_fast`` (single-threaded per worker, GIL-free across
+    forked workers) straight into an Arrow IPC shard."""
     start, end = bounds
     assert _FORK_TOKENIZE_STATE is not None
     text_col, backend, eos_id, add_eos, truncate, cap, include_mask, shm_dir = _FORK_TOKENIZE_STATE
-    encode = backend.encode
-    texts = text_col.slice(start, end - start).to_pylist()
-    ids_batch: list[list[int]] = []
-    lengths: list[int] = []
-    for text in texts:
-        if not isinstance(text, str) or not text:
-            continue
-        ids = encode(text, add_special_tokens=False).ids
-        if truncate and len(ids) > cap:
-            ids = ids[:cap]
-        if add_eos:
-            ids.append(eos_id)
-        if ids:
-            ids_batch.append(ids)
-            lengths.append(len(ids))
-    table = _ids_to_arrow(ids_batch, lengths, include_mask=include_mask)
+    os.environ["TOKENIZERS_PARALLELISM"] = "false"
+    texts = [t for t in text_col.slice(start, end - start).to_pylist() if isinstance(t, str) and t]
+    if texts:
+        encodings = backend.encode_batch_fast(texts, add_special_tokens=False)
+        table = _encodings_to_arrow(encodings, eos_id, add_eos, truncate, cap, include_mask=include_mask)
+    else:
+        table = _ids_to_arrow([], [], include_mask=include_mask)
     path = os.path.join(shm_dir, f"halo-tok-{os.getpid()}-{uuid.uuid4().hex}.arrow")
     ipc_opts = pa_ipc.IpcWriteOptions(use_threads=False)
     with pa.OSFile(path, "wb") as sink, pa_ipc.new_stream(sink, table.schema, options=ipc_opts) as writer:
@@ -389,7 +381,7 @@ def _tokenize_text_fast(
         if _can_fork_pool(workers) and total_rows >= _FORK_MIN_ROWS:
             text_col = src.column(config.text_field).combine_chunks()
             n_workers = min(workers, total_rows)
-            n_chunks = min(total_rows, n_workers * 4)
+            n_chunks = min(total_rows, n_workers * 2)
             step = (total_rows + n_chunks - 1) // n_chunks
             slices = [(i, min(i + step, total_rows)) for i in range(0, total_rows, step)]
             shm_dir = _shm_temp_dir()
