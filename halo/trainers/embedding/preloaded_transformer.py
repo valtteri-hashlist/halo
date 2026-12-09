@@ -12,9 +12,13 @@ from transformers import PreTrainedModel, PreTrainedTokenizerBase
 from halo.checkpoint.config_export import finalize_exported_config
 from halo.checkpoint.parallel.writing import save_pretrained_on_save_rank
 from halo.checkpoint.weights_source import config_schema_source, weights_read_at
-from halo.models.attention.sdpa_flex_sliding import SDPA_FLEX_SLIDING, packed_varlen_attention_context
+from halo.models.attention.sdpa_flex_sliding import (
+    SDPA_FLEX_SLIDING,
+    _PackedVarlenMask,
+    packed_varlen_attention_context,
+)
 from halo.models.attention.selection import effective_attn_implementation, is_flash_attn_implementation
-from halo.models.segment_markers import document_ids, flattened_document_positions, segment_markers_for
+from halo.models.segment_markers import segment_markers_for
 
 # Private key carried from fused multi-column losses to pool packed varlen hidden states directly.
 VARLEN_POOLING_KEY = "_halo_varlen_pooling"
@@ -95,8 +99,14 @@ class PreloadedTransformer(InputModule):
         if is_flash_attn_implementation(attn_impl):
             call_kwargs["cu_seq_lens_q"] = call_kwargs["cu_seq_lens_k"] = cu_seq_lens
             call_kwargs["max_length_q"] = call_kwargs["max_length_k"] = max_length
+        elif attn_impl == SDPA_FLEX_SLIDING:
+            packed_mask = _PackedVarlenMask(cu_seq_lens, max_length)
+            layer_types = getattr(self.auto_model.config.get_text_config(), "layer_types", None)
+            if layer_types:
+                call_kwargs["attention_mask"] = dict.fromkeys(set(layer_types), packed_mask)
         if self._segment_markers.seq_idx:
-            call_kwargs["seq_idx"] = document_ids(position_ids).to(torch.int32)
+            doc_ids = torch.arange(cu_seq_lens.numel() - 1, device=cu_seq_lens.device, dtype=torch.int32)
+            call_kwargs["seq_idx"] = torch.repeat_interleave(doc_ids, cu_seq_lens.diff()).unsqueeze(0)
         ctx = (
             packed_varlen_attention_context(cu_seq_lens, max_length)
             if attn_impl == SDPA_FLEX_SLIDING
@@ -141,7 +151,12 @@ class PreloadedTransformer(InputModule):
         if min_len < 1 or total_real == input_ids.numel():
             return None
         flat_input_ids = input_ids[mask_bool].unsqueeze(0)
-        position_ids = flattened_document_positions(attention_mask)
+        position_ids = (
+            torch.arange(input_ids.size(1), device=input_ids.device, dtype=torch.long)
+            .unsqueeze(0)
+            .expand_as(input_ids)[mask_bool]
+            .unsqueeze(0)
+        )
         cu_seq_lens = torch.zeros(input_ids.size(0) + 1, dtype=torch.int32, device=input_ids.device)
         cu_seq_lens[1:] = lengths.cumsum(0, dtype=torch.int32)
         max_len = int(lengths.max().item())

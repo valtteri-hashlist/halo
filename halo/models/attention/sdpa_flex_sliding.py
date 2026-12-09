@@ -267,10 +267,15 @@ def packed_varlen_attention_context(cu_seq_lens: torch.Tensor, max_len: int):
         stack.pop()
 
 
-def _flex_sliding_mask(*args, **kwargs):
+def _current_packed_varlen_mask() -> _PackedVarlenMask | None:
     stack = getattr(_PACKED_VARLEN_STACK, "masks", None)
-    if stack:
-        return stack[-1]
+    return stack[-1] if stack else None
+
+
+def _flex_sliding_mask(*args, **kwargs):
+    packed = _current_packed_varlen_mask()
+    if packed is not None:
+        return packed
     return sdpa_mask(*args, **kwargs)
 
 
@@ -589,9 +594,14 @@ def flex_sliding_attention(
 ) -> tuple[torch.Tensor, None]:
     """Mem-efficient-only causal global calls within the budget on matmul attention, masked causal calls on
     FlexAttention, wide-head ones past the budget on mem-efficient attention per document, the rest on ``sdpa``."""
-    if isinstance(attention_mask, _PackedVarlenMask):
+    packed_mask = (
+        attention_mask
+        if isinstance(attention_mask, _PackedVarlenMask)
+        else (_current_packed_varlen_mask() if attention_mask is None else None)
+    )
+    if packed_mask is not None:
         return _packed_varlen_attention(
-            module, query, key, value, attention_mask, dropout, scaling, sliding_window, is_causal, kwargs
+            module, query, key, value, packed_mask, dropout, scaling, sliding_window, is_causal, kwargs
         )
     boolean_mask = attention_mask is None or attention_mask.dtype == torch.bool
     eligible = (
