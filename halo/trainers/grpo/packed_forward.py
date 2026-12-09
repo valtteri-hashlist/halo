@@ -35,7 +35,8 @@ def build_packed_rows(
     positions = torch.cat([torch.arange(length) for length in lengths]).unsqueeze(0)
     hidden_index = torch.cat([torch.arange(end - 1 - width, end - 1) for end, width in zip(ends, widths, strict=True)])
     device = input_ids.device
-    kwargs = packed_row_segment_kwargs(positions, markers)
+    varlen_markers = SegmentMarkers(seq_idx=markers.seq_idx, cu_seq_lens=True) if len(lengths) > 1 else markers
+    kwargs = packed_row_segment_kwargs(positions, varlen_markers)
     moved = {id(value): value.to(device, non_blocking=True) for value in kwargs.values() if torch.is_tensor(value)}
     return PackedRows(
         input_ids.reshape(-1)[source.to(device, non_blocking=True)].unsqueeze(0),
