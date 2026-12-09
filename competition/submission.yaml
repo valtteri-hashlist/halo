@@ -5,6 +5,7 @@ partner_tracks:
   - modal
   - nebius
   - baseten
+  - white-circle
 title: "On-policy 1-bit Environmental GRPO on gpt-oss-20b lifts multi-turn RTL pass@1 by +14.33 pts and beats Causal Env-SDPG in the non-dead-start regime"
 description: >-
   Trains unsloth/gpt-oss-20b-BF16 with LoRA r=64 on our clean-room Apache-2.0 multi-turn Verilog-2001 RTL
@@ -38,7 +39,7 @@ result:
   conditions: >-
     unsloth/gpt-oss-20b-BF16 LoRA r=64 alpha=128, 60 steps, 4x B200 (1 vLLM + 3 ZeRO-2 trainer ranks),
     114 audited clean-room RTL tasks (train_clean_114.jsonl, 0 overlap with eval/ood/fresh splits),
-    eval seeds [101, 202, 303], max_turns 12, temperature 0.6, max_tokens 8192. Paired inference uses
+    eval seeds [101, 202, 303], max_turns 12, temperature 0.6, max_tokens 8192 . Paired inference uses
     one-sided stratified sign-flip permutation (50k flips) and task-clustered bootstrap (20k resamples)
     on per-task 3-seed pass@1 means, reporting max(p_boot, p_flip).
   points:
@@ -87,9 +88,12 @@ finetune:
     competition/halo_rtl/configs/gptoss-20b-rtl-grpo-1bit.yaml
     train_clean_114.jsonl ./outputs/ft-gpt-oss
   dataset: "https://huggingface.co/datasets/valtteri-hashlist/halo-rtl-cleanroom"
-  dataset_code: "competition/halo_rtl/halo_rtl/generator.py"
+  dataset_code: "competition/halo_rtl/scripts/synth_rtl_tasks.py"
   generated_with:
-    - "clean-room procedural RTL generator (competition/halo_rtl/halo_rtl/generator.py) verified by Verilator 5.020, Icarus Verilog 12.0, and Yosys 0.33"
+    - "Baseten: DeepSeek-V4.1-Flash-1017-Fast"
+    - "Baseten: GLM-5.3-Fast"
+    - "Baseten: openai/gpt-oss-120b"
+    - "Nebius: openai/gpt-oss-120b"
   eval_command: >-
     bash competition/halo_rtl/scripts/repro_eval.sh
     valtteri-hashlist/halo-gpt-oss-20b-grpo-1bit-rtl ./outputs/eval-rtl
@@ -99,8 +103,9 @@ finetune:
 partner:
   used: >-
     Modal for 4x B200 RL training and 1x B200 3-seed evaluation across all ablation arms, Nebius Token Factory
-    (openai/gpt-oss-120b) for blind A/B trajectory judging, and Baseten sandbox verification for clean-room
-    EDA container checks.
+    (openai/gpt-oss-120b) for training-data synthesis and blind A/B trajectory judging, Baseten Model API and
+    sandbox verification for clean-room RTL synthesis and EDA checks, and White Circle API (16 audited episodes
+    across 4 checkpoints, 0 Goodharted passes).
   url: ""
   video: ""
 
@@ -132,6 +137,10 @@ notes: >-
   Primary track checkpoint is Arm 1 (1-bit GRPO Step 60) at https://huggingface.co/valtteri-hashlist/halo-gpt-oss-20b-grpo-1bit-rtl.
   The negative-ablation Causal Env-SDPG v3 Step 60 checkpoint is also staged privately at
   https://huggingface.co/valtteri-hashlist/halo-gpt-oss-20b-causal-sdpg-rtl for full reproducibility.
+  Dataset synthesis uses competition/halo_rtl/scripts/{synth_rtl_tasks,expand_blueprints,dedup_audit}.py.
+  Exact paired breakdown: base 127/342 with 48/114 dead-start 0/3 tasks, Arm 1 W/T/L=47/56/11 (+11.11 pts
+  fixed_eval, +16.67 pts fresh_ood_s9999), zero-tool 63/342 -> 0/342; negative ablations trail Arm 1 at
+  p = 0.9971 (v3 Step 60) and p = 0.9922 (v4 zero_only Step 20), max_tokens=8192.
   Private HuggingFace repos and final_review remain gated until owner approval before the Dec 13 cutoff.
 limitations: >-
   Arm 1 1-bit GRPO increases all-342 total tokens per episode by 36.7% (32,309.7 to 44,180.8, fixed_eval

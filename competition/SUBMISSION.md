@@ -4,7 +4,7 @@
 
 - Track: `ft-gpt-oss`
 - Model: `unsloth/gpt-oss-20b-BF16`
-- Best-use tracks: `modal`, `nebius`, `baseten`
+- Best-use tracks: `modal`, `nebius`, `baseten`, `white-circle`
 - Team lead: `@valtteri-hashlist`
 - Branch of the public fork that holds the final code: `ft-gpt-oss`
 
