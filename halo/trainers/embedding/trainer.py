@@ -53,7 +53,6 @@ from halo.log import warn_once
 from halo.models.forward_capture import capturing_forward_outputs
 from halo.models.introspection.unwrapping import unwrap_framework_wrappers
 from halo.models.peft_adapters import has_adapter_layers, lora_fold_targets
-from halo.models.segment_markers import flattened_document_positions
 from halo.runtime.collectives import broadcast_from_rank0
 from halo.runtime.consensus import barrier_on_exit
 from halo.runtime.dtensor import gather_full_tensors
@@ -127,7 +126,8 @@ class PackedMultipleNegativesRankingLoss(losses.MultipleNegativesRankingLoss):
             if int(lengths.min().item()) < 1:
                 return None
             flat_ids.append(ids[mask_bool])
-            flat_pos.append(flattened_document_positions(mask)[0])
+            col_pos = torch.arange(ids.size(1), device=ids.device, dtype=torch.long).unsqueeze(0).expand_as(ids)
+            flat_pos.append(col_pos[mask_bool])
             all_lengths.append(lengths)
             group_sizes.append(ids.size(0))
         cat_lengths = torch.cat(all_lengths, dim=0)
