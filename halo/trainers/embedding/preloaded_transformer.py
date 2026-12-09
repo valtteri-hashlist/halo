@@ -14,31 +14,8 @@ from halo.checkpoint.weights_source import config_schema_source, weights_read_at
 from halo.models.attention.selection import effective_attn_implementation, is_flash_attn_implementation
 from halo.models.segment_markers import segment_markers_for
 
-# Private key carried from fused multi-column losses to pool packed varlen hidden states directly.
-VARLEN_POOLING_KEY = "_halo_varlen_pooling"
-# Pooling modes that reduce packed ``[total_tokens, H]`` directly into ``[N_docs, 1, H]`` without scattering pads.
-VARLEN_DIRECT_POOLING_MODES = frozenset({"lasttoken", "cls", "mean"})
 # Extra feature keys that require the unmodified padded forward path.
 _UNSUPPORTED_VARLEN_KEYS = frozenset({"inputs_embeds", "position_ids", "token_type_ids", "cu_seq_lens_q"})
-
-
-def _pool_varlen_hidden(flat_hidden: torch.Tensor, cu_seq_lens: torch.Tensor, pooling_mode: str) -> torch.Tensor:
-    """Reduce flat ``[total_tokens, H]`` hidden states to ``[N_docs, 1, H]`` matching sentence-transformers' Pooling."""
-    if pooling_mode == "lasttoken":
-        indices = cu_seq_lens[1:].to(torch.long) - 1
-        return flat_hidden.index_select(0, indices).unsqueeze(1)
-    if pooling_mode == "cls":
-        indices = cu_seq_lens[:-1].to(torch.long)
-        return flat_hidden.index_select(0, indices).unsqueeze(1)
-    if pooling_mode == "mean":
-        lengths = cu_seq_lens.diff().to(torch.long)
-        segment_ids = torch.repeat_interleave(
-            torch.arange(lengths.numel(), device=flat_hidden.device, dtype=torch.long), lengths
-        )
-        summed = flat_hidden.new_zeros((lengths.numel(), flat_hidden.size(-1)))
-        summed.index_add_(0, segment_ids, flat_hidden)
-        return (summed / lengths.unsqueeze(1).to(flat_hidden.dtype)).unsqueeze(1)
-    raise ValueError(f"Unsupported varlen direct pooling mode: {pooling_mode!r}")
 
 
 class PreloadedTransformer(InputModule):
@@ -96,22 +73,6 @@ class PreloadedTransformer(InputModule):
             call_kwargs["seq_idx"] = torch.repeat_interleave(doc_ids, cu_seq_lens.diff()).unsqueeze(0)
         return call_kwargs
 
-    def _forward_prepacked_varlen(self, features: dict[str, torch.Tensor], **kwargs) -> dict[str, torch.Tensor]:
-        cu_seq_lens = features.pop("cu_seq_lens_q")
-        features.pop("cu_seq_lens_k", None)
-        pooling_mode = features.pop(VARLEN_POOLING_KEY)
-        call_kwargs = self._varlen_backbone_kwargs(
-            features["input_ids"],
-            features["position_ids"],
-            cu_seq_lens,
-            int(features["max_length_q"]),
-        )
-        outputs = self.auto_model(**call_kwargs, **kwargs, return_dict=True)
-        pooled = _pool_varlen_hidden(outputs[0][0], cu_seq_lens, pooling_mode)
-        features["token_embeddings"] = pooled
-        features["attention_mask"] = torch.ones((pooled.size(0), 1), dtype=torch.long, device=pooled.device)
-        return features
-
     def _try_forward_unpadded(self, features: dict[str, torch.Tensor], **kwargs) -> dict[str, torch.Tensor] | None:
         if not self.supports_varlen_unpad() or any(k in features for k in _UNSUPPORTED_VARLEN_KEYS):
             return None
@@ -150,8 +111,6 @@ class PreloadedTransformer(InputModule):
         return features
 
     def forward(self, features: dict[str, torch.Tensor], **kwargs) -> dict[str, torch.Tensor]:
-        if VARLEN_POOLING_KEY in features:
-            return self._forward_prepacked_varlen(features, **kwargs)
         unpadded = self._try_forward_unpadded(features, **kwargs)
         if unpadded is not None:
             return unpadded
