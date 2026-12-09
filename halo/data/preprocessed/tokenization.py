@@ -3,13 +3,17 @@
 import concurrent.futures
 import functools
 import logging
+import multiprocessing
 import os
+import tempfile
+import uuid
 from collections.abc import Callable
 from typing import Any
 
 import datasets
 import numpy as np
 import pyarrow as pa
+import pyarrow.ipc as pa_ipc
 import tokenizers
 import torch
 from datasets import Dataset, Features
@@ -231,6 +235,22 @@ def _bake_labels(
 
 
 _FAST_TEXT_CHUNK_ROWS = 16
+_FORK_MIN_ROWS = 1024
+_FORK_TOKENIZE_STATE: tuple[Any, ...] | None = None
+
+
+def _shm_temp_dir(min_free_bytes: int = 2 << 30) -> str:
+    if os.path.isdir("/dev/shm") and os.access("/dev/shm", os.W_OK):
+        stat = os.statvfs("/dev/shm")
+        if stat.f_bavail * stat.f_frsize >= min_free_bytes:
+            return "/dev/shm"
+    return tempfile.gettempdir()
+
+
+def _can_fork_pool(workers: int) -> bool:
+    if workers <= 1 or "fork" not in multiprocessing.get_all_start_methods():
+        return False
+    return not multiprocessing.current_process().daemon
 
 
 def _encodings_to_arrow(
@@ -239,6 +259,8 @@ def _encodings_to_arrow(
     add_eos: bool,
     truncate: bool,
     cap: int,
+    *,
+    include_mask: bool = True,
 ) -> pa.Table:
     """Convert Rust ``Encoding`` objects into an Arrow table matching :func:`build_text_row_processor` and
     :func:`is_valid_example`."""
@@ -253,18 +275,50 @@ def _encodings_to_arrow(
         if ids:
             ids_batch.append(ids)
             lengths.append(len(ids))
+    return _ids_to_arrow(ids_batch, lengths, include_mask=include_mask)
+
+
+def _ids_to_arrow(ids_batch: list[list[int]], lengths: list[int], *, include_mask: bool = True) -> pa.Table:
     if not ids_batch:
-        return pa.table(
-            {
-                "input_ids": pa.array([], type=pa.list_(pa.int32())),
-                "attention_mask": pa.array([], type=pa.list_(pa.int8())),
-            }
-        )
+        cols = {"input_ids": pa.array([], type=pa.list_(pa.int32()))}
+        if include_mask:
+            cols["attention_mask"] = pa.array([], type=pa.list_(pa.int8()))
+        return pa.table(cols)
     ids_col = pa.array(ids_batch, type=pa.list_(pa.int32()))
+    if not include_mask:
+        return pa.table({"input_ids": ids_col})
     mask_flat = pa.array(np.ones(sum(lengths), dtype=np.int8))
     offsets = pa.array(np.concatenate(([0], np.cumsum(lengths, dtype=np.int64))), type=pa.int32())
     mask_col = pa.ListArray.from_arrays(offsets, mask_flat)
     return pa.table({"input_ids": ids_col, "attention_mask": mask_col})
+
+
+def _fork_tokenize_slice(bounds: tuple[int, int]) -> str:
+    """Encode ``text_col[start:end]`` single-threaded in Rust (fork-safe, GIL-free across workers) into an IPC shard."""
+    start, end = bounds
+    assert _FORK_TOKENIZE_STATE is not None
+    text_col, backend, eos_id, add_eos, truncate, cap, include_mask, shm_dir = _FORK_TOKENIZE_STATE
+    encode = backend.encode
+    texts = text_col.slice(start, end - start).to_pylist()
+    ids_batch: list[list[int]] = []
+    lengths: list[int] = []
+    for text in texts:
+        if not isinstance(text, str) or not text:
+            continue
+        ids = encode(text, add_special_tokens=False).ids
+        if truncate and len(ids) > cap:
+            ids = ids[:cap]
+        if add_eos:
+            ids.append(eos_id)
+        if ids:
+            ids_batch.append(ids)
+            lengths.append(len(ids))
+    table = _ids_to_arrow(ids_batch, lengths, include_mask=include_mask)
+    path = os.path.join(shm_dir, f"halo-tok-{os.getpid()}-{uuid.uuid4().hex}.arrow")
+    ipc_opts = pa_ipc.IpcWriteOptions(use_threads=False)
+    with pa.OSFile(path, "wb") as sink, pa_ipc.new_stream(sink, table.schema, options=ipc_opts) as writer:
+        writer.write_table(table)
+    return path
 
 
 def _encode_text_chunk_to_arrow(
@@ -274,10 +328,17 @@ def _encode_text_chunk_to_arrow(
     add_eos: bool,
     truncate: bool,
     cap: int,
+    *,
+    include_mask: bool = True,
 ) -> pa.Table:
     """Encode ``texts`` with Rust ``tokenizers`` (releasing the GIL) into an Arrow table."""
     return _encodings_to_arrow(
-        backend.encode_batch_fast(texts, add_special_tokens=False), eos_id, add_eos, truncate, cap
+        backend.encode_batch_fast(texts, add_special_tokens=False),
+        eos_id,
+        add_eos,
+        truncate,
+        cap,
+        include_mask=include_mask,
     )
 
 
@@ -287,12 +348,14 @@ def _tokenize_text_fast(
     config: PreprocessingConfig,
     split_name: str,
 ) -> Dataset:
-    """Thread-parallel Rust tokenization straight into Arrow, avoiding per-row Python/multiprocessing IPC."""
+    """Parallel Rust tokenization straight into Arrow, avoiding per-row Python/datasets overhead."""
+    global _FORK_TOKENIZE_STATE
     backend: tokenizers.Tokenizer = tokenizer.backend_tokenizer
     original_len = len(dataset)
     eos_id = tokenizer.eos_token_id
     add_eos = bool(config.append_eos and eos_id is not None)
     truncate = not config.pack_sequences
+    include_mask = not config.pack_sequences
     cap = config.max_length - 1 if add_eos else config.max_length
     workers = resolve_map_num_proc(config.num_proc)
     cause = (
@@ -317,39 +380,75 @@ def _tokenize_text_fast(
     )
 
     def _build_table() -> pa.Table:
+        global _FORK_TOKENIZE_STATE
         src = dataset.data if getattr(dataset, "_indices", None) is None else dataset.with_format("arrow")[:]
-        texts = src.column(config.text_field).to_pylist()
-        valid_texts = [t for t in texts if isinstance(t, str) and t]
-        if not valid_texts:
-            if original_len > 0:
-                raise ValueError(
-                    f"Every example in the '{split_name}' split was dropped during tokenization "
-                    f"({original_len} → 0). The usual cause is {cause}, not max_length={config.max_length}. "
-                    f"Inspect one raw example against the config."
-                )
-            return _encodings_to_arrow([], eos_id, add_eos, truncate, cap)
+        total_rows = len(src)
+        if total_rows == 0:
+            return _ids_to_arrow([], [], include_mask=include_mask)
 
-        chunks = [
-            valid_texts[i : i + _FAST_TEXT_CHUNK_ROWS] for i in range(0, len(valid_texts), _FAST_TEXT_CHUNK_ROWS)
-        ]
-        # Rust tokenizers skips Rayon when TOKENIZERS_PARALLELISM=false (container default), so run a GIL-free
-        # ThreadPoolExecutor over chunks; when Rayon is active, batch-encode in Rust then convert chunks to Arrow.
-        rayon_off = os.environ.get("TOKENIZERS_PARALLELISM", "true").lower() in ("0", "false", "no", "off")
-        if rayon_off and workers > 1 and len(chunks) > 1:
-            with concurrent.futures.ThreadPoolExecutor(max_workers=min(workers, len(chunks))) as pool:
-                tables = list(
-                    pool.map(
-                        lambda c: _encode_text_chunk_to_arrow(c, backend, eos_id, add_eos, truncate, cap),
-                        chunks,
-                    )
-                )
+        if _can_fork_pool(workers) and total_rows >= _FORK_MIN_ROWS:
+            text_col = src.column(config.text_field).combine_chunks()
+            n_workers = min(workers, total_rows)
+            n_chunks = min(total_rows, n_workers * 4)
+            step = (total_rows + n_chunks - 1) // n_chunks
+            slices = [(i, min(i + step, total_rows)) for i in range(0, total_rows, step)]
+            shm_dir = _shm_temp_dir()
+            _FORK_TOKENIZE_STATE = (text_col, backend, eos_id, add_eos, truncate, cap, include_mask, shm_dir)
+            shard_paths: list[str] = []
+            try:
+                ctx = multiprocessing.get_context("fork")
+                with ctx.Pool(processes=n_workers) as pool:
+                    shard_paths = pool.map(_fork_tokenize_slice, slices)
+                tables = []
+                for path in shard_paths:
+                    with pa.OSFile(path, "rb") as source, pa_ipc.open_stream(source) as reader:
+                        tables.append(reader.read_all())
+                table = pa.concat_tables(tables)
+            finally:
+                _FORK_TOKENIZE_STATE = None
+                for path in shard_paths:
+                    if os.path.exists(path):
+                        os.unlink(path)
         else:
-            encodings = backend.encode_batch_fast(valid_texts, add_special_tokens=False)
-            tables = [
-                _encodings_to_arrow(encodings[i : i + _FAST_TEXT_CHUNK_ROWS], eos_id, add_eos, truncate, cap)
-                for i in range(0, len(encodings), _FAST_TEXT_CHUNK_ROWS)
+            texts = src.column(config.text_field).to_pylist()
+            valid_texts = [t for t in texts if isinstance(t, str) and t]
+            if not valid_texts:
+                if original_len > 0:
+                    raise ValueError(
+                        f"Every example in the '{split_name}' split was dropped during tokenization "
+                        f"({original_len} → 0). The usual cause is {cause}, not max_length={config.max_length}. "
+                        f"Inspect one raw example against the config."
+                    )
+                return _ids_to_arrow([], [], include_mask=include_mask)
+
+            chunks = [
+                valid_texts[i : i + _FAST_TEXT_CHUNK_ROWS] for i in range(0, len(valid_texts), _FAST_TEXT_CHUNK_ROWS)
             ]
-        table = pa.concat_tables(tables)
+            rayon_off = os.environ.get("TOKENIZERS_PARALLELISM", "true").lower() in ("0", "false", "no", "off")
+            if rayon_off and workers > 1 and len(chunks) > 1:
+                with concurrent.futures.ThreadPoolExecutor(max_workers=min(workers, len(chunks))) as pool:
+                    tables = list(
+                        pool.map(
+                            lambda c: _encode_text_chunk_to_arrow(
+                                c, backend, eos_id, add_eos, truncate, cap, include_mask=include_mask
+                            ),
+                            chunks,
+                        )
+                    )
+            else:
+                encodings = backend.encode_batch_fast(valid_texts, add_special_tokens=False)
+                tables = [
+                    _encodings_to_arrow(
+                        encodings[i : i + _FAST_TEXT_CHUNK_ROWS],
+                        eos_id,
+                        add_eos,
+                        truncate,
+                        cap,
+                        include_mask=include_mask,
+                    )
+                    for i in range(0, len(encodings), _FAST_TEXT_CHUNK_ROWS)
+                ]
+            table = pa.concat_tables(tables)
 
         filtered_len = len(table)
         if original_len > 0 and filtered_len == 0:

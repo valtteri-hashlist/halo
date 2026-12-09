@@ -6,8 +6,10 @@ import contextlib
 import functools
 import inspect
 import logging
+import multiprocessing
 import os
 import shutil
+import tempfile
 import types
 import uuid
 from collections.abc import Callable
@@ -449,6 +451,36 @@ def write_arrow_stream_dataset(table: pa.Table, cache_path: str) -> Dataset:
     return Dataset.from_file(cache_path)
 
 
+_FORK_PACK_MIN_ROWS = 4096
+_FORK_PACK_STATE: tuple[Any, ...] | None = None
+
+
+def _pack_ipc_temp_dir(min_free_bytes: int = 2 << 30) -> str:
+    if os.path.isdir("/dev/shm") and os.access("/dev/shm", os.W_OK):
+        stat = os.statvfs("/dev/shm")
+        if stat.f_bavail * stat.f_frsize >= min_free_bytes:
+            return "/dev/shm"
+    return tempfile.gettempdir()
+
+
+def _can_fork_pack(workers: int) -> bool:
+    if workers <= 1 or "fork" not in multiprocessing.get_all_start_methods():
+        return False
+    return not multiprocessing.current_process().daemon
+
+
+def _fork_pack_slice(starts: list[int]) -> str:
+    """Pack a contiguous list of ``_PACK_BATCH_ROWS`` offsets in a forked worker (GIL-free) into an Arrow IPC shard."""
+    assert _FORK_PACK_STATE is not None
+    table, seq_length, strategy, shm_dir = _FORK_PACK_STATE
+    packed = _pack_batches(pa.table({"batch_start": starts}), table, seq_length, strategy)
+    path = os.path.join(shm_dir, f"halo-pack-{os.getpid()}-{uuid.uuid4().hex}.arrow")
+    ipc_opts = pa_ipc.IpcWriteOptions(use_threads=False)
+    with pa.OSFile(path, "wb") as sink, pa_ipc.new_stream(sink, packed.schema, options=ipc_opts) as writer:
+        writer.write_table(packed)
+    return path
+
+
 def coordinated_pack(
     dataset: Dataset,
     seq_length: int,
@@ -468,11 +500,33 @@ def coordinated_pack(
     cache_file_name = packed_cache_file_name(documents, cache_strategy, seq_length, split)
 
     def _pack_table() -> pa.Table:
+        global _FORK_PACK_STATE
         if not len(dataset):  # inside the work, so a rank's empty shard raises on every rank
             raise ValueError(f"Cannot pack the {split} split: it has no rows.")
         table = documents.data if getattr(documents, "_indices", None) is None else documents.with_format("arrow")[:]
         starts = list(range(0, len(table), _PACK_BATCH_ROWS))
         workers = max(1, min(num_proc, len(starts)))
+        if workers > 1 and len(starts) > 1 and len(table) >= _FORK_PACK_MIN_ROWS and _can_fork_pack(workers):
+            n_chunks = min(len(starts), workers * 2)
+            step = (len(starts) + n_chunks - 1) // n_chunks
+            chunks = [starts[i : i + step] for i in range(0, len(starts), step)]
+            shm_dir = _pack_ipc_temp_dir()
+            _FORK_PACK_STATE = (table, seq_length, strategy, shm_dir)
+            shard_paths: list[str] = []
+            try:
+                ctx = multiprocessing.get_context("fork")
+                with ctx.Pool(processes=workers) as pool:
+                    shard_paths = pool.map(_fork_pack_slice, chunks)
+                tables = []
+                for path in shard_paths:
+                    with pa.OSFile(path, "rb") as source, pa_ipc.open_stream(source) as reader:
+                        tables.append(reader.read_all())
+                return pa.concat_tables(tables)
+            finally:
+                _FORK_PACK_STATE = None
+                for path in shard_paths:
+                    if os.path.exists(path):
+                        os.unlink(path)
         if workers > 1 and len(starts) > 1:
             with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
                 packed_slices = list(
