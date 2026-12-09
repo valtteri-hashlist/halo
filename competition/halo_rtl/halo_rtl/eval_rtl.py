@@ -272,6 +272,33 @@ def render_markdown_report(results: dict[str, Any]) -> str:
             f"{o['avg_tokens_per_episode']:.1f} | {o['avg_tool_calls_per_episode']:.2f} |"
         )
 
+    all_eps = [ep for eps in results.get("episodes", {}).values() for ep in eps]
+    if all_eps:
+        total_eps = len(all_eps)
+        total_passed = sum(int(bool(e["passed"])) for e in all_eps)
+        all_p1 = total_passed / total_eps
+        by_task: dict[tuple[str, str], list[bool]] = {}
+        for split_name, eps in results.get("episodes", {}).items():
+            for e in eps:
+                by_task.setdefault((split_name, e["task_id"]), []).append(bool(e["passed"]))
+        total_tasks = len(by_task)
+        all_p3 = sum(int(any(v)) for v in by_task.values()) / max(1, total_tasks)
+        all_lint = sum(int(bool(e["lint_clean"])) for e in all_eps) / total_eps
+        all_synth = sum(int(bool(e["synth_clean"])) for e in all_eps) / total_eps
+        all_tok = sum(e["total_tokens"] for e in all_eps) / total_eps
+        all_tools = sum(e["tool_calls"] for e in all_eps) / total_eps
+        lines.append(
+            f"| `all-{total_eps} overall` | {total_tasks} | {total_eps} | "
+            f"{all_p1 * 100:.2f}% | {all_p3 * 100:.2f}% | "
+            f"{all_lint * 100:.2f}% | {all_synth * 100:.2f}% | "
+            f"{all_tok:.1f} | {all_tools:.2f} |"
+        )
+        lines.append("")
+        lines.append(
+            f"- Combined `all-{total_eps} overall pass@1`: "
+            f"`{total_passed}/{total_eps} ({all_p1 * 100:.2f}%)` | `pass@3`: `{all_p3 * 100:.2f}%`"
+        )
+
     for split_name, split_data in results["splits"].items():
         lines += [
             "",

@@ -16,7 +16,7 @@ We added Turn-Causal Env-SDPG in `halo/trainers/grpo/environmental/loss/causal_s
 
 ## Result
 
-We ran a strict 1-variable ablation on identical 4x H100 hardware (seed `42`, 60 steps, `train_clean_114.jsonl`, zero eval overlap) and lead with matched final Step 60 checkpoints (no post-hoc checkpoint pick). Paired tests use one-sided stratified sign-flip (`50k`) and task-clustered bootstrap (`20k`), reporting `max(p_boot, p_flip)` via `uv run --no-project --with numpy python3 scratch/rl/paired_bootstrap.py <A> <B>`.
+We ran a strict 1-variable ablation on identical 4x H100 hardware (seed `42`, 60 steps, `train_clean_114.jsonl`, zero eval overlap) and lead with matched final Step 60 checkpoints (no post-hoc checkpoint pick). Paired tests use one-sided stratified sign-flip (`50k`) and task-clustered bootstrap (`20k`), reporting `max(p_boot, p_flip)` via `uv run --no-project --with numpy python3 competition/halo_rtl/scripts/paired_bootstrap.py <A> <B>`.
 
 - Standard 114-task eval (342 eps): Base `6.14%` -> Arm 2 Step 60 `14.04%` (`+7.89 pts [+2.92, +13.45]`, `p = 0.0031`) vs Arm 1 Step 60 `10.82%` (Arm 2 vs Arm 1 `+3.22 pts [+0.58, +6.14]`, `W/T/L=11/100/3`, `p = 0.0197`)
 - `fixed_eval` (60 tasks): Base `8.89% / 18.33%` -> Arm 2 Step 60 `16.11% / 21.67%` vs Arm 1 `11.11% / 13.33%` (`+5.00 pts`, `W/T/L=8/52/0`, `p = 0.0038`), `lint_clean` `32.22% -> 50.00%`, `synth_clean` `71.11%`, tokens `51,193.8` vs Arm 1 `54,346.8`
