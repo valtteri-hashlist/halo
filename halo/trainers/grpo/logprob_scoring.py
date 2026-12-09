@@ -23,6 +23,7 @@ from halo.distributed.expert_parallel.deepep.capacity import bump_forward_genera
 from halo.distributed.tensor_parallel.hf_plan import plan_shards_param
 from halo.distributed.tensor_parallel.local_linears import runs_local_forward
 from halo.model_loading.tokenizer_setup import resolve_tokenizer
+from halo.models.attention.sdpa_flex_sliding import SDPA_FLEX_SLIDING, packed_varlen_attention_context
 from halo.models.attention.selection import effective_attn_implementation
 from halo.models.forward_capture import capturing_forward_outputs
 from halo.models.introspection.modality import config_declares_multimodality
@@ -440,12 +441,28 @@ class LogprobScoringMixin(HiddenStateForwardMixin):
         """Hidden states at the rows' scored positions, from one backbone call under one EP capacity scope."""
         bump_forward_generation()
         backbone = hidden_state_backbone(unwrapped_model)
+        call_kwargs = dict(rows.kwargs)
+        attn_impl = effective_attn_implementation(unwrapped_model.config)
+        if attn_impl == SDPA_FLEX_SLIDING and "cu_seq_lens_q" in call_kwargs:
+            cu_seq_lens = call_kwargs.pop("cu_seq_lens_q")
+            call_kwargs.pop("cu_seq_lens_k", None)
+            max_len = int(call_kwargs.pop("max_length_q"))
+            call_kwargs.pop("max_length_k", None)
+            with packed_varlen_attention_context(cu_seq_lens, max_len):
+                hidden = backbone(
+                    input_ids=rows.input_ids,
+                    attention_mask=None,
+                    position_ids=rows.position_ids,
+                    use_cache=False,
+                    **call_kwargs,
+                ).last_hidden_state
+            return hidden[0, rows.hidden_index]
         hidden = backbone(
             input_ids=rows.input_ids,
             attention_mask=None,
             position_ids=rows.position_ids,
             use_cache=False,
-            **rows.kwargs,
+            **call_kwargs,
         ).last_hidden_state
         return hidden[0, rows.hidden_index]
 

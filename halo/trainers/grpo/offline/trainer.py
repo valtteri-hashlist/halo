@@ -19,6 +19,7 @@ from typing import Any, Union
 
 import datasets
 import torch
+import torch.distributed as dist
 import torch.nn.functional as F
 from peft import PeftConfig
 from torch import nn
@@ -50,8 +51,12 @@ from halo.kernels.logprobs import LABEL_IGNORE_INDEX, loss_token_counts_per_row
 from halo.model_loading.parallel.frozen_models import place_and_freeze
 from halo.model_loading.parallel.peft_setup import peft_bf16_autocast, prepare_policy_model
 from halo.model_loading.parallel.whole_model import resolve_trainer_model
+from halo.models.attention.sdpa_flex_sliding import SDPA_FLEX_SLIDING
 from halo.models.attention.selection import effective_attn_implementation
+from halo.models.introspection.config_access import get_config_field
 from halo.models.introspection.context_window import is_bounded_length
+from halo.models.introspection.module_tree import backbone_with_layers
+from halo.models.segment_markers import packing_isolation_is_measured
 from halo.runtime.collectives import all_gather_cat
 from halo.runtime.ranks import is_global_main_process
 from halo.trainers.construction.training_args_overrides import keep_all_dataset_columns
@@ -189,6 +194,20 @@ class OfflineGRPOTrainer(
         model, self._peft_has_been_casted_to_bf16 = prepare_policy_model(
             model, peft_config, args, disable_dropout=args.disable_dropout
         )
+        if self._can_pack_text(
+            model,
+            parallelism_config,
+            is_vlm=is_vlm,
+            compute_metrics=compute_metrics,
+            preprocess_logits_for_metrics=preprocess_logits_for_metrics,
+        ):
+            self._use_chunked_grpo_logprobs = True
+            self._packs_microbatches = True
+            if is_global_main_process():
+                logger.info(
+                    "Enabled packed varlen offline GRPO with %s and adaptive selective gradient checkpointing",
+                    effective_attn_implementation(model.config),
+                )
         dist_kwargs = self._init_distributed_config(
             kwargs,
             training_args=args,
@@ -247,6 +266,70 @@ class OfflineGRPOTrainer(
             **dist_kwargs,
         )
         self._finish_offline_init(train_dataset, eval_dataset)
+
+    def _can_pack_text(
+        self,
+        model,
+        parallelism_config: ParallelismConfig | None,
+        *,
+        is_vlm: bool,
+        compute_metrics,
+        preprocess_logits_for_metrics,
+    ) -> bool:
+        """Pack padded text rows into one varlen backbone call and score completion log-probs without materializing
+        full-vocabulary logits whenever attention isolates packed documents natively."""
+        if (
+            is_vlm
+            or self.beta != 0.0
+            or compute_metrics is not None
+            or preprocess_logits_for_metrics is not None
+            or (parallelism_config is not None and (parallelism_config.is_cp_mode or parallelism_config.is_pp_mode))
+        ):
+            return False
+        config = getattr(model, "config", None)
+        if config is None or not packing_isolation_is_measured(config):
+            return False
+        attn = effective_attn_implementation(config)
+        if attn not in ("flash_attention_2", "flash_attention_3", "flash_attention_4", SDPA_FLEX_SLIDING):
+            return False
+        try:
+            self._resolve_output_embedding(model)
+        except (TypeError, ValueError):
+            return False
+        return True
+
+    def _packed_hidden_state(self, unwrapped_model, rows):
+        """Skip gradient checkpointing on trailing layers when packed activations fit inside free HBM headroom.
+        Under distributed execution every rank agrees on the minimum skip count so EP collectives stay aligned."""
+        backbone = backbone_with_layers(unwrapped_model)
+        layers = getattr(backbone, "layers", None)
+        device = rows.input_ids.device
+        uncheckpointed: list[nn.Module] = []
+        if layers and device.type == "cuda" and torch.is_grad_enabled():
+            checkpointed = [layer for layer in layers if getattr(layer, "gradient_checkpointing", False)]
+            hidden_size = int(get_config_field(unwrapped_model.config, "hidden_size") or 0)
+            tokens = rows.input_ids.shape[1]
+            if checkpointed and hidden_size > 0 and tokens > 0:
+                total_mem = torch.cuda.get_device_properties(device).total_memory
+                allocated = torch.cuda.memory_allocated(device)
+                has_opt_state = bool(getattr(self, "optimizer", None) and self.optimizer.state)
+                reserve = (14 if has_opt_state else 30) * (1024**3)
+                budget = max(0, total_mem - allocated - reserve)
+                per_layer = tokens * hidden_size * 128
+                n_skip = min(len(checkpointed), int(budget // per_layer)) if per_layer > 0 else 0
+                if dist.is_available() and dist.is_initialized() and dist.get_world_size() > 1:
+                    skip_tensor = torch.tensor(n_skip, device=device, dtype=torch.int64)
+                    dist.all_reduce(skip_tensor, op=dist.ReduceOp.MIN)
+                    n_skip = int(skip_tensor.item())
+                if n_skip > 0:
+                    uncheckpointed = checkpointed[-n_skip:]
+        for layer in uncheckpointed:
+            layer.gradient_checkpointing = False
+        try:
+            return super()._packed_hidden_state(unwrapped_model, rows)
+        finally:
+            for layer in uncheckpointed:
+                layer.gradient_checkpointing = True
 
     def _configure_objective(self, args: OfflineGRPOConfig, tokenizer) -> None:
         """The loss-type and PG dispatches branch on these strings, so they are refused here rather than at the first
