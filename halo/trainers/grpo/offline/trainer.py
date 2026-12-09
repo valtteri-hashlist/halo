@@ -50,7 +50,13 @@ from halo.kernels.logprobs import LABEL_IGNORE_INDEX, loss_token_counts_per_row
 from halo.model_loading.parallel.frozen_models import place_and_freeze
 from halo.model_loading.parallel.peft_setup import peft_bf16_autocast, prepare_policy_model
 from halo.model_loading.parallel.whole_model import resolve_trainer_model
-from halo.models.attention.selection import effective_attn_implementation
+from halo.models.attention.selection import (
+    effective_attn_implementation,
+    has_attention_logit_softcap,
+    has_head_dim_beyond_flash,
+    preferred_flash_impl,
+    supports_flash_attention,
+)
 from halo.models.introspection.config_access import get_config_field
 from halo.models.introspection.context_window import is_bounded_length
 from halo.models.introspection.module_tree import hidden_state_backbone
@@ -203,6 +209,11 @@ class OfflineGRPOTrainer(
         ):
             self._use_chunked_grpo_logprobs = True
             self._packs_microbatches = True
+            if is_global_main_process():
+                logger.info(
+                    "Enabled packed varlen offline GRPO with %s and adaptive selective gradient checkpointing",
+                    effective_attn_implementation(model.config),
+                )
         dist_kwargs = self._init_distributed_config(
             kwargs,
             training_args=args,
@@ -276,7 +287,6 @@ class OfflineGRPOTrainer(
         without materializing full-vocabulary logits."""
         if (
             is_vlm
-            or self._use_chunked_grpo_logprobs
             or self.beta != 0.0
             or compute_metrics is not None
             or preprocess_logits_for_metrics is not None
@@ -286,7 +296,25 @@ class OfflineGRPOTrainer(
         config = getattr(model, "config", None)
         if config is None or has_routed_experts(config) or not packing_isolation_is_measured(config):
             return False
-        if effective_attn_implementation(config) not in ("flash_attention_2", "flash_attention_3"):
+        attn = effective_attn_implementation(config)
+        if (
+            attn == "sdpa"
+            and torch.cuda.is_available()
+            and supports_flash_attention()
+            and not has_head_dim_beyond_flash(config)
+            and not has_attention_logit_softcap(config)
+            and hasattr(model, "set_attn_implementation")
+        ):
+            first_param = next(model.parameters(), None)
+            flash_impl = preferred_flash_impl()
+            if (
+                first_param is not None
+                and first_param.dtype in (torch.bfloat16, torch.float16)
+                and flash_impl in ("flash_attention_2", "flash_attention_3", "flash_attention_4")
+            ):
+                model.set_attn_implementation(flash_impl)
+                attn = effective_attn_implementation(config)
+        if attn not in ("flash_attention_2", "flash_attention_3", "flash_attention_4"):
             return False
         try:
             self._resolve_output_embedding(model)
