@@ -13,9 +13,17 @@ from typing import Any
 import datasets
 import numpy as np
 import pyarrow as pa
+import pyarrow.compute as pc
 import pyarrow.ipc as pa_ipc
 import tokenizers
 import torch
+
+try:
+    import awkward as ak
+    import gigatoken
+except ImportError:
+    ak = None
+    gigatoken = None
 from datasets import Dataset, Features
 from jinja2 import TemplateError
 from PIL import UnidentifiedImageError
@@ -236,7 +244,86 @@ def _bake_labels(
 
 _FAST_TEXT_CHUNK_ROWS = 16
 _FORK_MIN_ROWS = 1024
+_GIGATOKEN_MIN_ROWS = 256
 _FORK_TOKENIZE_STATE: tuple[Any, ...] | None = None
+_GIGATOKEN_CACHE: dict[str, Any] = {}
+_GIGATOKEN_PROBES = (
+    "The quick brown fox jumps over the lazy dog. 12345",
+    "Ünïcodé — em—dashes… “quotes” and emoji 🚀🔥",
+    "def f(x):\n\treturn x * 2  # comment\n\n\n   trailing   spaces   ",
+)
+
+
+def _resolve_gigatoken_encoder(tokenizer: PreTrainedTokenizer, backend: tokenizers.Tokenizer) -> Any | None:
+    """Return a verified :class:`gigatoken.Tokenizer` matching ``backend`` bit-for-bit on probe strings, or None."""
+    if gigatoken is None or ak is None:
+        return None
+    cache_key = getattr(tokenizer, "name_or_path", "") or str(id(backend))
+    if cache_key in _GIGATOKEN_CACHE:
+        return _GIGATOKEN_CACHE[cache_key]
+    try:
+        gt = gigatoken.Tokenizer(tokenizer)
+        probes = list(_GIGATOKEN_PROBES)
+        specials = [tok for tok in getattr(tokenizer, "all_special_tokens", ()) if isinstance(tok, str)]
+        if specials:
+            probes.append(" text between ".join(specials[:8]))
+        expected = [enc.ids for enc in backend.encode_batch_fast(probes, add_special_tokens=False)]
+        actual = gt.encode_batch(probes, parallel=False).tolist()
+        verified = gt if actual == expected else None
+    except Exception:
+        verified = None
+    _GIGATOKEN_CACHE[cache_key] = verified
+    return verified
+
+
+def _gigatoken_encode_column(
+    text_col: pa.Array,
+    gt: Any,
+    eos_id: int | None,
+    add_eos: bool,
+    truncate: bool,
+    cap: int,
+    *,
+    include_mask: bool,
+    parallel: bool,
+) -> pa.Table:
+    """Zero-copy Arrow string column -> gigatoken bulk Rust BPE -> Arrow ``input_ids`` (and optional mask)."""
+    non_empty = pc.and_(pc.is_valid(text_col), pc.greater(pc.binary_length(text_col), 0))
+    filtered = pc.filter(text_col, non_empty)
+    if len(filtered) == 0:
+        return _ids_to_arrow([], [], include_mask=include_mask)
+
+    ak_texts = ak.from_arrow(filtered.cast(pa.large_string()))
+    gt_ak = gt.encode_batch(ak_texts, parallel=parallel)
+    if truncate:
+        gt_ak = ak.to_packed(gt_ak[:, :cap])
+
+    layout = gt_ak.layout
+    offsets = np.asarray(layout.offsets.data, dtype=np.int64)
+    values = np.asarray(layout.content.data, dtype=np.int32)
+    if offsets[0] != 0 or int(offsets[-1]) != len(values):
+        values = values[int(offsets[0]) : int(offsets[-1])]
+        offsets = offsets - offsets[0]
+
+    if add_eos:
+        values = np.insert(values, offsets[1:], np.int32(eos_id))
+        offsets = offsets + np.arange(len(offsets), dtype=np.int64)
+    else:
+        lengths = np.diff(offsets)
+        if not np.all(lengths > 0):
+            keep = lengths > 0
+            if not np.any(keep):
+                return _ids_to_arrow([], [], include_mask=include_mask)
+            offsets = np.concatenate(([0], np.cumsum(lengths[keep], dtype=np.int64)))
+
+    list_cls = pa.LargeListArray if int(offsets[-1]) > 2_147_483_647 else pa.ListArray
+    offset_type = pa.int64() if list_cls is pa.LargeListArray else pa.int32()
+    offsets_arr = pa.array(offsets, type=offset_type)
+    ids_col = list_cls.from_arrays(offsets_arr, pa.array(values, type=pa.int32()))
+    if not include_mask:
+        return pa.table({"input_ids": ids_col})
+    mask_col = list_cls.from_arrays(offsets_arr, pa.array(np.ones(len(values), dtype=np.int8)))
+    return pa.table({"input_ids": ids_col, "attention_mask": mask_col})
 
 
 def _shm_temp_dir(min_free_bytes: int = 2 << 30) -> str:
@@ -378,7 +465,25 @@ def _tokenize_text_fast(
         if total_rows == 0:
             return _ids_to_arrow([], [], include_mask=include_mask)
 
-        if _can_fork_pool(workers) and total_rows >= _FORK_MIN_ROWS:
+        raw_col = src.column(config.text_field)
+        is_str_col = pa.types.is_string(raw_col.type) or pa.types.is_large_string(raw_col.type)
+        gt = (
+            _resolve_gigatoken_encoder(tokenizer, backend)
+            if is_str_col and total_rows >= _GIGATOKEN_MIN_ROWS
+            else None
+        )
+        if gt is not None:
+            table = _gigatoken_encode_column(
+                raw_col.combine_chunks(),
+                gt,
+                eos_id,
+                add_eos,
+                truncate,
+                cap,
+                include_mask=include_mask,
+                parallel=workers > 1,
+            )
+        elif _can_fork_pool(workers) and total_rows >= _FORK_MIN_ROWS:
             text_col = src.column(config.text_field).combine_chunks()
             n_workers = min(workers, total_rows)
             n_chunks = min(total_rows, n_workers * 2)
