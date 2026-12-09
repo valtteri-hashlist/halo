@@ -195,7 +195,7 @@ class OfflineGRPOTrainer(
         model, self._peft_has_been_casted_to_bf16 = prepare_policy_model(
             model, peft_config, args, disable_dropout=args.disable_dropout
         )
-        if self._can_pack_text(
+        if self._can_chunk_text_logprobs(
             model,
             parallelism_config,
             is_vlm=is_vlm,
@@ -203,10 +203,9 @@ class OfflineGRPOTrainer(
             preprocess_logits_for_metrics=preprocess_logits_for_metrics,
         ):
             self._use_chunked_grpo_logprobs = True
-            self._packs_microbatches = True
             if is_global_main_process():
                 logger.info(
-                    "Enabled packed varlen offline GRPO with %s and adaptive selective gradient checkpointing",
+                    "Enabled chunked completion log-probs with %s and consensus selective gradient checkpointing",
                     effective_attn_implementation(model.config),
                 )
         dist_kwargs = self._init_distributed_config(
@@ -268,7 +267,7 @@ class OfflineGRPOTrainer(
         )
         self._finish_offline_init(train_dataset, eval_dataset)
 
-    def _can_pack_text(
+    def _can_chunk_text_logprobs(
         self,
         model,
         parallelism_config: ParallelismConfig | None,
@@ -277,8 +276,7 @@ class OfflineGRPOTrainer(
         compute_metrics,
         preprocess_logits_for_metrics,
     ) -> bool:
-        """Pack padded text rows into one varlen backbone call and score completion log-probs without materializing
-        full-vocabulary logits whenever attention isolates packed documents natively."""
+        """Score completion log-probs through the vocab-chunked head without materializing full [B, T, V] logits."""
         if (
             is_vlm
             or self.beta != 0.0
@@ -313,9 +311,9 @@ class OfflineGRPOTrainer(
                 total_mem = torch.cuda.get_device_properties(device).total_memory
                 allocated = torch.cuda.memory_allocated(device)
                 has_opt_state = bool(getattr(self, "optimizer", None) and self.optimizer.state)
-                reserve = (14 if has_opt_state else 30) * (1024**3)
+                reserve = (12 if has_opt_state else 24) * (1024**3)
                 budget = max(0, total_mem - allocated - reserve)
-                per_layer = tokens * hidden_size * 128
+                per_layer = tokens * hidden_size * 96
                 n_skip = min(len(checkpointed), int(budget // per_layer)) if per_layer > 0 else 0
                 if dist.is_available() and dist.is_initialized() and dist.get_world_size() > 1:
                     skip_tensor = torch.tensor(n_skip, device=device, dtype=torch.int64)

@@ -78,6 +78,7 @@ _INTERVAL_ROWS = 256
 # On the dense mask (empty for a mask SDPA serves), so every layer of a forward shares them and they are freed with it.
 _BLOCK_MASKS_ATTR = "_flex_sliding_block_masks"
 _DOCUMENTS_ATTR = "_flex_sliding_documents"
+_PADDED_SPANS_ATTR = "_flex_sliding_padded_spans"
 # ``custom_mask_type`` of the mem-efficient kernel: causal from each document's first query and key.
 _CAUSAL_FROM_TOP_LEFT = 1
 
@@ -198,6 +199,33 @@ def causal_documents(attention_mask: torch.Tensor) -> tuple[torch.Tensor, int] |
             documents = cu_seqlens, int(cu_seqlens.diff().max())
     setattr(attention_mask, _DOCUMENTS_ATTR, documents)
     return documents
+
+
+def padded_causal_spans(attention_mask: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, int] | None:
+    """``(flat_idx, cu_seqlens, max_len)`` when every row's real tokens form one contiguous causal span ``[lo, hi)``
+    with optional left/right padding; ``None`` otherwise. Cached on the mask tensor across global layers."""
+    if hasattr(attention_mask, _PADDED_SPANS_ATTR):
+        return getattr(attention_mask, _PADDED_SPANS_ATTR)
+    _, _, seq, _ = attention_mask.shape
+    spans = None
+    intervals = key_intervals(attention_mask[:, 0].to(torch.bool))
+    if intervals is not None:
+        first, last = intervals
+        positions = torch.arange(seq, dtype=torch.int32, device=attention_mask.device)
+        valid = last == positions
+        has_valid = valid.any(dim=-1)
+        row_start = torch.where(valid, positions, seq).amin(dim=-1)
+        row_end = torch.where(valid, positions, -1).amax(dim=-1)
+        lengths = valid.sum(dim=-1, dtype=torch.int32)
+        contiguous = (~has_valid | (lengths == (row_end - row_start + 1))).all()
+        causal_ok = (~valid | (first == row_start.unsqueeze(-1))).all()
+        if (contiguous & causal_ok & has_valid.any()).item():
+            flat_idx = valid.reshape(-1).nonzero(as_tuple=False).squeeze(-1)
+            nz_lengths = lengths[has_valid]
+            cu_seqlens = torch.cat([nz_lengths.new_zeros(1), nz_lengths.cumsum(0, dtype=torch.int32)])
+            spans = flat_idx, cu_seqlens, int(nz_lengths.max().item())
+    setattr(attention_mask, _PADDED_SPANS_ATTR, spans)
+    return spans
 
 
 def _pad_sequence(tensor: torch.Tensor) -> torch.Tensor:
@@ -469,6 +497,35 @@ def _varlen_causal_attention(
     return out.view(batch, seq, heads, dim)
 
 
+def _padded_flash512_attention(
+    query: torch.Tensor,
+    key: torch.Tensor,
+    value: torch.Tensor,
+    flat_idx: torch.Tensor,
+    cu_seqlens: torch.Tensor,
+    max_len: int,
+    scaling: float,
+) -> torch.Tensor:
+    """Gather real tokens of padded causal rows, run ``flash512_varlen``, and scatter back to ``[B, S, H, D]``."""
+    batch, heads, seq, dim = query.shape
+    kv_heads = key.shape[1]
+    k_alias_v = value is key
+    query, key = to_autocast_dtype(query, key)
+    value = key if k_alias_v else to_autocast_dtype(value)[0]
+    q_real = query.transpose(1, 2).reshape(-1, heads, dim).index_select(0, flat_idx).transpose(0, 1).unsqueeze(0)
+    k_real = key.transpose(1, 2).reshape(-1, kv_heads, dim).index_select(0, flat_idx).transpose(0, 1).unsqueeze(0)
+    v_real = (
+        k_real
+        if k_alias_v
+        else value.transpose(1, 2).reshape(-1, kv_heads, dim).index_select(0, flat_idx).transpose(0, 1).unsqueeze(0)
+    )
+    with torch.autocast(query.device.type, enabled=False):
+        out_real = flash512_varlen_causal_attention(q_real, k_real, v_real, cu_seqlens, max_len, scaling)
+    out_flat = out_real.new_zeros((batch * seq, heads, dim))
+    out_flat.index_copy_(0, flat_idx, out_real[0])
+    return out_flat.view(batch, seq, heads, dim)
+
+
 def _flex_widths(head_dim: int, v_head_dim: int) -> bool:
     return min(head_dim, v_head_dim) >= FLEX_MIN_HEAD_DIM and head_dim <= FLASH_MAX_HEAD_DIM
 
@@ -634,6 +691,10 @@ def flex_sliding_attention(
         documents = None
         if _varlen_serves(query, key, attention_mask):
             documents = causal_documents(attention_mask)
+            if documents is None and supports_flash512_varlen(query, key, value):
+                spans = padded_causal_spans(attention_mask)
+                if spans is not None:
+                    return _padded_flash512_attention(query, key, value, *spans, scale), None
         elif (
             attention_mask is None
             and causal

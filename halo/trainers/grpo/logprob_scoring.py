@@ -23,7 +23,6 @@ from halo.distributed.expert_parallel.deepep.capacity import bump_forward_genera
 from halo.distributed.tensor_parallel.hf_plan import plan_shards_param
 from halo.distributed.tensor_parallel.local_linears import runs_local_forward
 from halo.model_loading.tokenizer_setup import resolve_tokenizer
-from halo.models.attention.sdpa_flex_sliding import SDPA_FLEX_SLIDING, packed_varlen_attention_context
 from halo.models.attention.selection import effective_attn_implementation
 from halo.models.forward_capture import capturing_forward_outputs
 from halo.models.introspection.modality import config_declares_multimodality
@@ -395,7 +394,25 @@ class LogprobScoringMixin(HiddenStateForwardMixin):
                     unwrapped_model, ids, mask, logits_to_keep, **chunk_vision
                 )  # (b, ltk, H)
                 inputs = head.head_inputs(hidden)
-                logps, entropies = head.logprobs(inputs, targets, self.temperature, compute_entropy)
+                comp_mask = mask[:, -logits_to_keep:].bool() if term is None and mask is not None else None
+                if comp_mask is not None and 0 < int(comp_mask.sum().item()) < comp_mask.numel():
+                    kept = comp_mask.reshape(-1).nonzero(as_tuple=False).squeeze(-1)
+                    kept_inputs = [t.flatten(0, 1).index_select(0, kept) for t in inputs]
+                    kept_targets = targets.flatten(0, 1).index_select(0, kept)
+                    kept_logps, kept_entropies = head.logprobs(
+                        kept_inputs, kept_targets, self.temperature, compute_entropy
+                    )
+                    flat_logps = kept_logps.new_zeros((comp_mask.numel(), *kept_logps.shape[1:]))
+                    flat_logps.index_copy_(0, kept, kept_logps)
+                    logps = flat_logps.view(ids.size(0), logits_to_keep, *kept_logps.shape[1:])
+                    if compute_entropy and kept_entropies is not None:
+                        flat_ent = kept_entropies.new_zeros((comp_mask.numel(), *kept_entropies.shape[1:]))
+                        flat_ent.index_copy_(0, kept, kept_entropies)
+                        entropies = flat_ent.view(ids.size(0), logits_to_keep, *kept_entropies.shape[1:])
+                    else:
+                        entropies = None
+                else:
+                    logps, entropies = head.logprobs(inputs, targets, self.temperature, compute_entropy)
                 all_logps.append(logps)
                 all_entropies.append(entropies)
                 if term is not None:
@@ -427,14 +444,7 @@ class LogprobScoringMixin(HiddenStateForwardMixin):
             raise RuntimeError("Packed micro-batches score no completion term for a loss that needs one.")
         spans, n_comps = self._row_spans_for(attention_mask, logits_to_keep)
         widths = [max(n_comp, 1) for n_comp in n_comps]
-        preserve_col_pos = effective_attn_implementation(unwrapped_model.config) == SDPA_FLEX_SLIDING
-        rows = build_packed_rows(
-            input_ids,
-            spans,
-            widths,
-            segment_markers_for(unwrapped_model.config),
-            preserve_column_positions=preserve_col_pos,
-        )
+        rows = build_packed_rows(input_ids, spans, widths, segment_markers_for(unwrapped_model.config))
         hidden = self._packed_hidden_state(unwrapped_model, rows)
         completion_ids = self._scored_targets(input_ids[:, -logits_to_keep:], slice(None))
         targets = torch.cat([row_ids[:width] for row_ids, width in zip(completion_ids, widths, strict=True)])
@@ -448,28 +458,12 @@ class LogprobScoringMixin(HiddenStateForwardMixin):
         """Hidden states at the rows' scored positions, from one backbone call under one EP capacity scope."""
         bump_forward_generation()
         backbone = hidden_state_backbone(unwrapped_model)
-        call_kwargs = dict(rows.kwargs)
-        attn_impl = effective_attn_implementation(unwrapped_model.config)
-        if attn_impl == SDPA_FLEX_SLIDING and "cu_seq_lens_q" in call_kwargs:
-            cu_seq_lens = call_kwargs.pop("cu_seq_lens_q")
-            call_kwargs.pop("cu_seq_lens_k", None)
-            max_len = int(call_kwargs.pop("max_length_q"))
-            call_kwargs.pop("max_length_k", None)
-            with packed_varlen_attention_context(cu_seq_lens, max_len):
-                hidden = backbone(
-                    input_ids=rows.input_ids,
-                    attention_mask=None,
-                    position_ids=rows.position_ids,
-                    use_cache=False,
-                    **call_kwargs,
-                ).last_hidden_state
-            return hidden[0, rows.hidden_index]
         hidden = backbone(
             input_ids=rows.input_ids,
             attention_mask=None,
             position_ids=rows.position_ids,
             use_cache=False,
-            **call_kwargs,
+            **rows.kwargs,
         ).last_hidden_state
         return hidden[0, rows.hidden_index]
 
