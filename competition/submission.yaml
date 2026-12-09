@@ -91,9 +91,12 @@ finetune:
     competition/halo_rtl/configs/qwen3-8b-rtl-causal-sdpg-turn-causal.yaml
     train_clean_114.jsonl ./outputs/ft-hf
   dataset: "https://huggingface.co/datasets/valtteri-hashlist/halo-rtl-cleanroom"
-  dataset_code: "competition/halo_rtl/halo_rtl/generator.py"
+  dataset_code: "competition/halo_rtl/scripts/synth_rtl_tasks.py"
   generated_with:
-    - "clean-room procedural RTL generator (competition/halo_rtl/halo_rtl/generator.py) verified by Verilator 5.020, Icarus Verilog 12.0, and Yosys 0.33"
+    - "Baseten: DeepSeek-V4.1-Flash-1017-Fast"
+    - "Baseten: GLM-5.3-Fast"
+    - "Baseten: openai/gpt-oss-120b"
+    - "Nebius: openai/gpt-oss-120b"
   eval_command: >-
     bash competition/halo_rtl/scripts/repro_eval_qwen3.sh
     valtteri-hashlist/halo-qwen3-8b-causal-sdpg-rtl ./outputs/eval-qwen3 false 4096
@@ -102,9 +105,10 @@ finetune:
 
 partner:
   used: >-
-    Nebius Token Factory (openai/gpt-oss-120b) for blind A/B trajectory judging across Qwen3-8B H100 checkpoints
-    and preregistered set_q pairs, White Circle API (6 live anti-Goodhart RTL policies, 0 passed-and-flagged
-    Goodharted passes), and Baseten sandbox verification.
+    Nebius Token Factory (openai/gpt-oss-120b) for clean-room RTL synthesis and blind A/B trajectory judging
+    across Qwen3-8B H100 checkpoints and preregistered set_q pairs, White Circle API (6 live anti-Goodhart RTL
+    policies, 0 passed-and-flagged Goodharted passes), and Baseten Model API and sandbox verification for
+    clean-room RTL synthesis and EDA checks.
   url: ""
   video: ""
 
@@ -139,8 +143,13 @@ agents:
 notes: >-
   Private HuggingFace adapter repo (matched final checkpoint-60) and final_review remain gated until owner
   approval before the Dec 13 cutoff. Both Arm 1 (1-bit GRPO) and Arm 2 (Turn-Causal Env-SDPG) completed 60 steps
-  on identical 4x H100 80GB hardware. Leading with matched final Step 60 avoids post-hoc checkpoint selection bias,
-  while Step 40 is retained transparently as a secondary ablation point.
+  on identical 4x H100 80GB hardware on Verilog-2001 RTL synthesis scripts competition/halo_rtl/scripts/.
+  Exact paired breakdown: base 21/342 with 100/114 dead-start 0/3 tasks; training degenerate_group_frac
+  dropped from 0.7028 (70.3%) on Arm 1 to 0.6556 on Arm 2. Arm 2 vs base +7.89 pts [+2.92, +13.45]; Arm 2 vs
+  Arm 1 W/T/L=11/100/3 [+0.58, +6.14] overall and W/T/L=8/52/0 on fixed_eval. On fresh set_q (sha256=4794d8af):
+  base 14/360, Arm 2 45/360 [+4.17, +13.33], Arm 1 38/360 [-1.67, +5.56], pass@3 18.33% vs 14.17%, lint 45.8%
+  vs 39.2%, synth 70.8% vs 65.6%. Secondary Step 40 (153 min): +3.51 pts all-342 (p=0.0058), +2.22 pts set_q
+  (p=0.1306). Leading with matched final Step 60 avoids post-hoc checkpoint selection bias.
 limitations: >-
   On the 114-task standard eval, matched Step 60 Turn-Causal Env-SDPG beats Step 60 1-bit GRPO overall (+3.22 pts,
   p=0.0197) and on fixed_eval (+5.00 pts, p=0.0038), but does not separate from 1-bit GRPO on unseen ood_family
