@@ -6,7 +6,7 @@
 - Model: `nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16`
 - Category: `sft-step-time`
 - Reference row: `nemotron-3.5-lightning-sft-lora-ep8`
-- Best-use tracks: none
+- Best-use tracks: modal
 - Team lead: @valtteri-hashlist
 - Branch of the public fork that holds the final code: `opt-nemotron`
 
