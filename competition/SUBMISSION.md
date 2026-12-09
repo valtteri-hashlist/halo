@@ -16,7 +16,7 @@ We also implemented Causal Env-SDPG (`halo/trainers/grpo/environmental/loss/caus
 
 ## Result
 
-Trained `unsloth/gpt-oss-20b-BF16` LoRA `r=64` for 60 steps on 4x B200 (seed `42`, `train_clean_114.jsonl`, zero eval overlap) and evaluated across seeds `101`, `202`, `303` (`max_turns=12`, `temperature=0.6`, `max_tokens=8192`). Paired tests use one-sided stratified sign-flip (`50k`) and task-clustered bootstrap (`20k`), reporting `max(p_boot, p_flip)` via `uv run --no-project --with numpy python3 scratch/rl/paired_bootstrap.py base-gpt-oss-20b gptoss-arm1-ckpt60`.
+Trained `unsloth/gpt-oss-20b-BF16` LoRA `r=64` for 60 steps on 4x B200 (seed `42`, `train_clean_114.jsonl`, zero eval overlap) and evaluated across seeds `101`, `202`, `303` (`max_turns=12`, `temperature=0.6`, `max_tokens=8192`). Paired tests use one-sided stratified sign-flip (`50k`) and task-clustered bootstrap (`20k`), reporting `max(p_boot, p_flip)` via `uv run --no-project --with numpy python3 competition/halo_rtl/scripts/paired_bootstrap.py <base_dir> <trained_dir>`.
 
 - All 342 episodes (114 tasks): `37.13% -> 51.46%` (`+14.33 pts`, 95% CI `[+8.77, +19.88]`, `W/T/L=47/56/11`, `p < 0.0001`)
 - `fixed_eval` (60 tasks): pass@1 `50.6% -> 61.7%` (`+11.11 pts`, `p = 0.0029`), pass@3 `73.3% -> 80.0%`, `lint_clean` `78.9% -> 87.8%`, `synth_clean` `93.3% -> 91.7%`

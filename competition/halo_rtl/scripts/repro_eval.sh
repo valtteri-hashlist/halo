@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Self-contained single-GPU 3-seed Halo-RTL + 40-item general non-regression evaluator.
+# Single-GPU 3-seed Halo-RTL + 40-item general evaluator for Track ft-gpt-oss.
+# Reuses an already-running vLLM container on 127.0.0.1:8000 if healthy.
 # Usage: bash competition/halo_rtl/scripts/repro_eval.sh <model_id_or_path> [out_dir]
 
 MODEL="${1:?Usage: bash competition/halo_rtl/scripts/repro_eval.sh <model_id_or_path> [out_dir]}"
@@ -29,24 +30,33 @@ cleanup() {
 }
 trap cleanup EXIT
 
-"$VLLM_PYTHON" -m vllm.entrypoints.openai.api_server \
-  --model "$MODEL" --served-model-name "$MODEL" --port 8000 \
-  --tensor-parallel-size 1 --gpu-memory-utilization 0.85 --max-model-len 65536 --dtype auto \
-  --chat-template jinja-templates/gpt-oss/gpt-oss-harmony.jinja \
-  --moe-backend triton --return-tokens-as-token-ids --logprobs-mode processed_logprobs \
-  --enable-prefix-caching --enable-auto-tool-choice \
-  --tool-parser-plugin /opt/gpt_oss_text_tool_parser.py --tool-call-parser gpt_oss_text \
-  --reasoning-parser-plugin /opt/gpt_oss_reasoning_parser.py --reasoning-parser openai_gptoss \
-  >"$OUT_DIR/vllm_eval.log" 2>&1 &
-VLLM_PID=$!
-
-for _ in $(seq 1 180); do
-  if curl -sf http://127.0.0.1:8000/health >/dev/null 2>&1; then
-    break
+if curl -sf --max-time 5 http://127.0.0.1:8000/health >/dev/null 2>&1; then
+  echo "[repro_eval] Reusing healthy vLLM server already listening on 127.0.0.1:8000"
+else
+  if ! "$VLLM_PYTHON" -c "import vllm" >/dev/null 2>&1; then
+    echo "[repro_eval] ERROR: no vLLM server on 127.0.0.1:8000 and vllm is not installed in this container." >&2
+    echo "[repro_eval] Start halo:vllm-0.32.0-1.3.0 serving $MODEL on port 8000 first, then re-run." >&2
+    exit 1
   fi
-  sleep 2
-done
-curl -sf http://127.0.0.1:8000/health >/dev/null
+  "$VLLM_PYTHON" -m vllm.entrypoints.openai.api_server \
+    --model "$MODEL" --served-model-name "$MODEL" --port 8000 \
+    --tensor-parallel-size 1 --gpu-memory-utilization 0.85 --max-model-len 65536 --dtype auto \
+    --chat-template jinja-templates/gpt-oss/gpt-oss-harmony.jinja \
+    --moe-backend triton --return-tokens-as-token-ids --logprobs-mode processed_logprobs \
+    --enable-prefix-caching --enable-auto-tool-choice \
+    --tool-parser-plugin /opt/gpt_oss_text_tool_parser.py --tool-call-parser gpt_oss_text \
+    --reasoning-parser-plugin /opt/gpt_oss_reasoning_parser.py --reasoning-parser openai_gptoss \
+    >"$OUT_DIR/vllm_eval.log" 2>&1 &
+  VLLM_PID=$!
+
+  for _ in $(seq 1 180); do
+    if curl -sf --max-time 5 http://127.0.0.1:8000/health >/dev/null 2>&1; then
+      break
+    fi
+    sleep 2
+  done
+  curl -sf --max-time 5 http://127.0.0.1:8000/health >/dev/null
+fi
 
 PYTHONPATH="competition/halo_rtl:${PYTHONPATH:-}" python3 -m halo_rtl.eval_rtl \
   --backend openai --base-url http://127.0.0.1:8000/v1 --model "$MODEL" \
