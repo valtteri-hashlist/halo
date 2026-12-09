@@ -311,9 +311,9 @@ class OfflineGRPOTrainer(
                 total_mem = torch.cuda.get_device_properties(device).total_memory
                 allocated = torch.cuda.memory_allocated(device)
                 has_opt_state = bool(getattr(self, "optimizer", None) and self.optimizer.state)
-                reserve = (12 if has_opt_state else 24) * (1024**3)
+                reserve = (20 if has_opt_state else 32) * (1024**3)
                 budget = max(0, total_mem - allocated - reserve)
-                per_layer = tokens * hidden_size * 96
+                per_layer = tokens * hidden_size * 152
                 n_skip = min(len(checkpointed), int(budget // per_layer)) if per_layer > 0 else 0
                 if dist.is_available() and dist.is_initialized() and dist.get_world_size() > 1:
                     skip_tensor = torch.tensor(n_skip, device=device, dtype=torch.int64)
