@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Self-contained single-node 4x GPU training launcher for Track ft-mistral (Ministral-3-14B LoRA r=64).
+# Single-node 4x GPU training launcher for Track ft-mistral (Ministral-3-14B LoRA r=64).
+# Reuses an already-running vLLM container on 127.0.0.1:8000 if healthy (standard Halo two-container flow).
 # Usage: bash competition/halo_rtl/scripts/repro_train_ministral3.sh [config_yaml] [hf_dataset_file] [output_dir]
 
 CONFIG="${1:-competition/halo_rtl/configs/ministral3-14b-rtl-causal-sdpg-turn-causal.yaml}"
@@ -9,6 +10,7 @@ DATASET_FILE="${2:-train_clean_v3_324.jsonl}"
 OUTPUT_DIR="${3:-./outputs/ft-mistral}"
 HF_DATASET_REPO="${HF_DATASET_REPO:-valtteri-hashlist/halo-rtl-cleanroom}"
 MODEL="${MODEL:-mistralai/Ministral-3-14B-Instruct-2512-BF16}"
+TRAIN_GPUS="${TRAIN_GPUS:-1,2,3}"
 VLLM_PYTHON="${VLLM_PYTHON:-/opt/vllm_venv/bin/python3}"
 if [ ! -x "$VLLM_PYTHON" ]; then
   VLLM_PYTHON="python3"
@@ -38,28 +40,39 @@ cleanup() {
 }
 trap cleanup EXIT
 
-CUDA_VISIBLE_DEVICES=0 "$VLLM_PYTHON" -m vllm.entrypoints.openai.api_server \
-  --model "$MODEL" --port 8000 --tensor-parallel-size 1 \
-  --gpu-memory-utilization 0.90 --max-model-len 32768 --dtype auto \
-  --config-format mistral --tokenizer-mode mistral --load-format mistral \
-  --weight-transfer-config '{"backend": "nccl"}' \
-  --return-tokens-as-token-ids --logprobs-mode processed_logprobs \
-  --enable-prefix-caching --enable-auto-tool-choice --tool-call-parser mistral \
-  >"$DATA_DIR/vllm.log" 2>&1 &
-VLLM_PID=$!
-
-for _ in $(seq 1 300); do
-  if curl -sf --max-time 5 http://127.0.0.1:8000/health >/dev/null 2>&1; then
-    break
+if curl -sf --max-time 5 http://127.0.0.1:8000/health >/dev/null 2>&1; then
+  echo "[repro_train_ministral3] Reusing healthy vLLM server already listening on 127.0.0.1:8000"
+else
+  if ! "$VLLM_PYTHON" -c "import vllm" >/dev/null 2>&1; then
+    echo "[repro_train_ministral3] ERROR: no vLLM server on 127.0.0.1:8000 and vllm is not installed in this container." >&2
+    echo "[repro_train_ministral3] Start halo:vllm-0.32.0-1.3.0 serving $MODEL (--config-format mistral --tokenizer-mode mistral --load-format mistral --tool-call-parser mistral) on GPU 0 first." >&2
+    exit 1
   fi
-  sleep 2
-done
-curl -sf --max-time 5 http://127.0.0.1:8000/health >/dev/null
+  CUDA_VISIBLE_DEVICES=0 "$VLLM_PYTHON" -m vllm.entrypoints.openai.api_server \
+    --model "$MODEL" --port 8000 --tensor-parallel-size 1 \
+    --gpu-memory-utilization 0.90 --max-model-len 32768 --dtype auto \
+    --config-format mistral --tokenizer-mode mistral --load-format mistral \
+    --weight-transfer-config '{"backend": "nccl"}' \
+    --return-tokens-as-token-ids --logprobs-mode processed_logprobs \
+    --enable-prefix-caching --enable-auto-tool-choice --tool-call-parser mistral \
+    >"$DATA_DIR/vllm.log" 2>&1 &
+  VLLM_PID=$!
+
+  for _ in $(seq 1 300); do
+    if curl -sf --max-time 5 http://127.0.0.1:8000/health >/dev/null 2>&1; then
+      break
+    fi
+    sleep 2
+  done
+  curl -sf --max-time 5 http://127.0.0.1:8000/health >/dev/null
+fi
 
 TMP_CONFIG="$DATA_DIR/train_config.yaml"
 sed "s|/mnt/halo/rl_datasets/[^[:space:]]*|$LOCAL_DATASET|g" "$CONFIG" > "$TMP_CONFIG"
 
-CUDA_VISIBLE_DEVICES=1,2,3 torchrun --nproc_per_node=3 --master_port=29510 \
+IFS=',' read -ra _TRAIN_ARR <<< "$TRAIN_GPUS"
+NPROC="${#_TRAIN_ARR[@]}"
+CUDA_VISIBLE_DEVICES="$TRAIN_GPUS" torchrun --nproc_per_node="$NPROC" --master_port=29510 \
   competition/halo_rtl/train_rtl.py "$TMP_CONFIG" \
   --output_dir="$OUTPUT_DIR" \
   --report_to=none

@@ -16,7 +16,7 @@ Turn-Causal Env-SDPG (`halo/trainers/grpo/environmental/loss/causal_sdpg.py`) re
 
 ## Result
 
-1-variable preregistered ablation (`scratch/rl/prereg/ministral3_ablation_v1/prereg.md`) on identical 4x H100 hardware, seed `42`, 40 steps, and `train_clean_v3_324.jsonl`. Base and both merged trained arms were evaluated on the identical vLLM HF config route over seeds `101`, `202`, `303` (`max_turns=12`, `temperature=0.6`, `max_tokens=4096`). Paired tests use one-sided stratified sign-flip (`50k`) and task-clustered bootstrap (`20k`), reporting `max(p_boot, p_flip)` via `uv run --no-project --with numpy python3 scratch/rl/paired_bootstrap.py <A> <B>`.
+1-variable preregistered ablation on identical 4x H100 hardware, seed `42`, 40 steps, and `train_clean_v3_324.jsonl`. Base and both merged trained arms were evaluated on the identical vLLM HF config route over seeds `101`, `202`, `303` (`max_turns=12`, `temperature=0.6`, `max_tokens=4096`). Paired tests use one-sided stratified sign-flip (`50k`) and task-clustered bootstrap (`20k`), reporting `max(p_boot, p_flip)` via `uv run --no-project --with numpy python3 competition/halo_rtl/scripts/paired_bootstrap.py <A> <B>`.
 
 - All 342 episodes: base `9.65%` -> 1-bit GRPO `21.64%` -> Turn-Causal `25.73%`. Turn-Causal vs base `+16.08 pts [+10.23, +22.22]`, `W/T/L=35/73/6`, `p < 0.0001`. Turn-Causal vs 1-bit `+4.09 pts [-0.88, +9.06]`, `W/T/L=18/83/13`, `p = 0.0690`. Hub mistral-route base was `11.70%` (`+14.04 pts`, `p < 0.0001`).
 - `fixed_eval`: base `10.56% / 21.67%` -> Turn-Causal `27.22% / 35.00%` (`p < 0.0001`), 1-bit `26.11% / 40.00%`.
@@ -33,7 +33,7 @@ bash competition/halo_rtl/scripts/repro_train_ministral3.sh competition/halo_rtl
 bash competition/halo_rtl/scripts/repro_eval_ministral3.sh valtteri-hashlist/halo-ministral-3-14b-causal-sdpg-rtl ./outputs/eval-ministral3 4096
 ```
 
-Trained on 4x H100 80GB (`1` vLLM + `3` FSDP2 trainer ranks) in `294` minutes.
+Trained on 4x H100 80GB (`1` vLLM + `3` FSDP2 trainer ranks) in `294` minutes. For two-container eval, run `MERGE_ONLY=1` in `halo:hopper-1.3.0`, serve the merged directory on `:8000` in `halo:vllm-0.32.0-1.3.0` (`--config-format hf --tokenizer-mode mistral --limit-mm-per-prompt '{"image": 0}'`), install `verilator iverilog yosys`, and rerun `repro_eval_ministral3.sh`.
 
 ## What it builds on
 
