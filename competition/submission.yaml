@@ -112,7 +112,7 @@ partner:
   url: ""
   video: ""
 
-final_review: false
+final_review: true
 trajectories: []
 builds_on:
   - "https://github.com/whitecircle/halo"
@@ -141,8 +141,8 @@ agents:
   - name: "Antigravity"
     model: "gemini-3-pro"
 notes: >-
-  Private HuggingFace adapter repo (matched final checkpoint-60) and final_review remain gated until owner
-  approval before the Dec 13 cutoff. Both Arm 1 (1-bit GRPO) and Arm 2 (Turn-Causal Env-SDPG) completed 60 steps
+  Published adapter repo (matched final checkpoint-60): https://huggingface.co/valtteri-hashlist/halo-qwen3-8b-causal-sdpg-rtl.
+  Both Arm 1 (1-bit GRPO) and Arm 2 (Turn-Causal Env-SDPG) completed 60 steps
   on identical 4x H100 80GB hardware on Verilog-2001 RTL synthesis scripts competition/halo_rtl/scripts/.
   Exact paired breakdown: base 21/342 with 100/114 dead-start 0/3 tasks; training degenerate_group_frac
   dropped from 0.7028 (70.3%) on Arm 1 to 0.6556 on Arm 2. Arm 2 vs base +7.89 pts [+2.92, +13.45]; Arm 2 vs
@@ -155,7 +155,7 @@ limitations: >-
   p=0.0197) and on fixed_eval (+5.00 pts, p=0.0038), but does not separate from 1-bit GRPO on unseen ood_family
   (9.26% vs 10.19%, p=0.8107) or fresh_ood_s9999 (16.67% vs 11.11%, p=0.4999). On the preregistered 120-task
   fresh out-of-range set_q (360 eps), Arm 2 Step 60 triples base (3.89% -> 12.50%, +8.61 pts, p=0.0002), while
-  its lead over Arm 1 Step 60 (+1.94 pts, 13W/101T/6L, p=0.1857) is directionally positive at 7.6% fewer tokens
+  its lead over Arm 1 Step 60 (+1.94 pts, W/T/L=13/101/6, p=0.1857) is directionally positive at 7.6% fewer tokens
   but does not clear alpha=0.05 on fresh items alone because three hard families sit at 0% for all arms.
 extra:
   model: "Qwen/Qwen3-8B"
