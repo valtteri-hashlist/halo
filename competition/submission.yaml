@@ -109,7 +109,7 @@ partner:
   url: ""
   video: ""
 
-final_review: false
+final_review: true
 trajectories: []
 builds_on:
   - "https://github.com/whitecircle/halo"
@@ -135,13 +135,12 @@ agents:
     model: "gemini-3-pro"
 notes: >-
   Primary track checkpoint is Arm 1 (1-bit GRPO Step 60) at https://huggingface.co/valtteri-hashlist/halo-gpt-oss-20b-grpo-1bit-rtl.
-  The negative-ablation Causal Env-SDPG v3 Step 60 checkpoint is also staged privately at
+  The negative-ablation Causal Env-SDPG v3 Step 60 checkpoint is also published at
   https://huggingface.co/valtteri-hashlist/halo-gpt-oss-20b-causal-sdpg-rtl for full reproducibility.
   Dataset synthesis uses competition/halo_rtl/scripts/{synth_rtl_tasks,expand_blueprints,dedup_audit}.py.
   Exact paired breakdown: base 127/342 with 48/114 dead-start 0/3 tasks, Arm 1 W/T/L=47/56/11 (+11.11 pts
   fixed_eval, +16.67 pts fresh_ood_s9999), zero-tool 63/342 -> 0/342; negative ablations trail Arm 1 at
   p = 0.9971 (v3 Step 60) and p = 0.9922 (v4 zero_only Step 20), max_tokens=8192.
-  Private HuggingFace repos and final_review remain gated until owner approval before the Dec 13 cutoff.
 limitations: >-
   Arm 1 1-bit GRPO increases all-342 total tokens per episode by 36.7% (32,309.7 to 44,180.8, fixed_eval
   29,491.6 to 38,164.8) because the policy calls EDA verification tools more often (5.49 to 8.30 tools/ep)
