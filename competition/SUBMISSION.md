@@ -1,45 +1,37 @@
 # Submission
 
-<!-- One page at most. This file says in words what submission.yaml says in fields, so keep the two in step:
-update this file in the same commit as the manifest, and state no number here that the manifest does not hold. -->
-
 ## Track
 
-- Track: <!-- for example opt-gemma or ft-gpt-oss -->
-- Model: <!-- its Hub ID, for example openai/gpt-oss-20b: the same value as extra.model in submission.yaml -->
-- Category (optimization tracks): <!-- data-processing | tokenization | sft-step-time | async-rl | weight-sync | other -->
-- Reference row (optimization tracks): <!-- the row ID, the same value as extra.reference_row in submission.yaml -->
-- Best-use tracks: <!-- modal, baseten, nebius, openrouter, firecrawl, lovable, white-circle, or none -->
-- Team lead: <!-- @github-handle -->
-- Branch of the public fork that holds the final code: <!-- for example work -->
+- Track: unjudged code-reference branch (`track: ""`, `final_review: false` in `competition/submission.yaml`)
+- Model: `Qwen/Qwen3-8B`
+- Best-use tracks: none
+- Team lead: @valtteri-hashlist
+- Branch of the public fork that holds the final code: `ft-sampler-replay`
 
 ## What changed and why
 
-<!-- Three to six sentences: what you changed, where in Halo, and why it is better. -->
+This branch holds the clean-room coupled Final-Hidden-State Sampler Replay implementation and `halo_rtl` training configuration (`competition/halo_rtl/configs/qwen3-8b-rtl-sampler-replay-final.yaml`) referenced by our technical writeup. Coupled Sampler Replay restores the student trainer's exact sampled hidden states across replay turns on all-fail groups. We publish this branch as reproducible code reference alongside our judged `ft-hf` track (`Qwen/Qwen3-8B` Turn-Causal Env-SDPG).
 
 ## Result
 
-<!-- The headline number without and with your change, the unit, and the conditions that fix it: GPU type and
-count, model, sequence length, batch size, seed, repeats. Then one line per measured point, slowdowns included. -->
+Unjudged code-reference branch. Judged `ft-hf` submission metrics live on branch `ft-hf`.
 
 ## How to reproduce
 
 ```bash
-# the one command from run.command in submission.yaml
+bash competition/halo_rtl/scripts/repro_sampler_replay_qwen3.sh competition/halo_rtl/configs/qwen3-8b-rtl-sampler-replay-final.yaml train_clean_114.jsonl ./outputs/ft-sampler-replay 42
 ```
-
-<!-- GPUs it needs, the GPU type you measured on, and how many minutes it takes. -->
 
 ## What it builds on
 
-<!-- Anyone else's published work you reused, with links, or "nothing". The same entries as builds_on. -->
+- Halo: `https://github.com/whitecircle/halo`
+- `Qwen/Qwen3-8B`: `https://huggingface.co/Qwen/Qwen3-8B`
+- Sampler Replay (`arXiv:2611.41862`): `https://arxiv.org/abs/2611.41862`
 
 ## Limits
 
-<!-- Where it does not help, what it costs, what you did not test. -->
+Published strictly as a code-reference branch (`track: ""`, `final_review: false`), not as a ranked submission.
 
 ## Acknowledgment
-
-<!-- Filled once per participant, after reading the Competition Terms and the README of this branch. -->
 
 - Rules read and accepted by: @valtteri-hashlist, 2026-12-01
