@@ -43,7 +43,8 @@ Runs on 1x H100 in roughly 2 minutes per launch on the Halo container after down
 
 ## What it builds on
 
-Halo's existing `LogprobScoringMixin`, `HeadProjector`, `build_packed_rows`, and FlashAttention-3 stack.
+- Halo (`https://github.com/whitecircle/halo`) `LogprobScoringMixin`, `HeadProjector`, `build_packed_rows`, and FlashAttention-3 stack.
+- `Qwen/Qwen3-4B-Instruct-2507` (`https://huggingface.co/Qwen/Qwen3-4B-Instruct-2507`).
 
 ## Limits
 

@@ -120,9 +120,11 @@ partner:
 # 7. Which submission is judged, and the rest                                                   (every track)
 # ------------------------------------------------------------------------------------------------------------
 
-final_review: false
+final_review: true
 trajectories: []
-builds_on: []
+builds_on:
+  - "https://github.com/whitecircle/halo"
+  - "https://huggingface.co/Qwen/Qwen3-4B-Instruct-2507"
 writeup: "https://huggingface.co/spaces/valtteri-hashlist/halo-competition-writeup"
 artifacts:
   - "competition/artifacts/qwen3-4b-offline-grpo-1gpu-result.json"
