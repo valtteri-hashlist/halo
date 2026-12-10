@@ -120,9 +120,11 @@ partner:
 # 7. Which submission is judged, and the rest                                                   (every track)
 # ------------------------------------------------------------------------------------------------------------
 
-final_review: false
+final_review: true
 trajectories: []
-builds_on: []
+builds_on:
+  - "https://github.com/whitecircle/halo"
+  - "https://huggingface.co/unsloth/gpt-oss-20b-BF16"
 writeup: "https://huggingface.co/spaces/valtteri-hashlist/halo-competition-writeup"
 artifacts:
   - "competition/artifacts/gpt-oss-20b-embedding-ep8-result.json"

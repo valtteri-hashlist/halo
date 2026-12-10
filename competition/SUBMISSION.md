@@ -41,7 +41,8 @@ Runs on 8x H100 in 3 minutes per launch on the Halo container after downloading 
 
 ## What it builds on
 
-Halo's `PreloadedTransformer`, `segment_markers_for`, FlashAttention-3 varlen path, and `AdamWBF16` multi-tensor Triton optimizer.
+- Halo (`https://github.com/whitecircle/halo`) `PreloadedTransformer`, `segment_markers_for`, FlashAttention-3 varlen path, and `AdamWBF16`.
+- `unsloth/gpt-oss-20b-BF16` (`https://huggingface.co/unsloth/gpt-oss-20b-BF16`).
 
 ## Limits
 
