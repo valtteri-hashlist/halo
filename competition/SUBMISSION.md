@@ -37,7 +37,8 @@ Requires 1x NVIDIA B200 GPU, roughly 2 minutes per launch.
 
 ## What it builds on
 
-Halo at `2ffbfc15639dc288163214618e17a2e76d63c1fa`.
+- Halo (`https://github.com/whitecircle/halo`) at `2ffbfc15639dc288163214618e17a2e76d63c1fa`.
+- `thinkingmachines/Inkling-2-Mini` (`https://huggingface.co/thinkingmachines/Inkling-2-Mini`).
 
 ## Limits
 
