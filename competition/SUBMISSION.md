@@ -45,7 +45,8 @@ Requires 8x NVIDIA B200 GPUs on a single node, around 4 minutes per repeat pair.
 
 ## What it builds on
 
-Nothing beyond Halo `2ffbfc15639dc288163214618e17a2e76d63c1fa`.
+- Halo (`https://github.com/whitecircle/halo`) at `2ffbfc15639dc288163214618e17a2e76d63c1fa`.
+- `nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16` (`https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16`).
 
 ## Limits
 
