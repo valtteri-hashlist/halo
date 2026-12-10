@@ -101,7 +101,7 @@ partner:
   url: ""
   video: ""
 
-final_review: false
+final_review: true
 trajectories: []
 builds_on:
   - "https://github.com/whitecircle/halo"
@@ -124,7 +124,7 @@ agents:
   - name: "Antigravity"
     model: "gemini-3-pro"
 notes: >-
-  Private HuggingFace adapter repo and final_review remain gated until owner approval before the Dec 13 cutoff.
+  Published adapter repo: https://huggingface.co/valtteri-hashlist/halo-ministral-3-14b-causal-sdpg-rtl.
   The adapter targets only language-model projections. vLLM serves no runtime LoRA on the mistral3 composite, so
   repro_eval_ministral3.sh merges it into the BF16 base before serving on vLLM port 8000 and running eval. Dataset synthesis uses
   competition/halo_rtl/scripts/{synth_rtl_tasks,expand_blueprints,expand_hard_curriculum,dedup_audit}.py.
