@@ -36,7 +36,8 @@ python scripts/benchmarks/reference/compare.py measure muse-glimmer-30b-sft-lora
 Requires 1x H100 GPU and completes in 2 minutes per launch on the Halo container after the model and UltraChat split are cached.
 
 ## What it builds on
-Halo's existing Liger Kernel, Triton, FlashAttention-3, and FSDP2 infrastructure.
+- Halo (`https://github.com/whitecircle/halo`) Liger Kernel, Triton, FlashAttention-3, and FSDP2 infrastructure.
+- `meta-models/Muse-Glimmer-30B` (`https://huggingface.co/meta-models/Muse-Glimmer-30B`).
 
 ## Limits
 Measured with LoRA rank 64 on text-only UltraChat rows over 1x H100 80GB. Adaptive selective checkpointing uses free HBM headroom up to a 9 GiB reserve below 8192 tokens and keeps `8k` and `16k` fully checkpointed. The `torch.addmm` LoRA path targets single-adapter projections without bias or DoRA variants, and chunked CE targets a plain `nn.Linear` `lm_head` without bias or DTensor sharding. Both fall back cleanly otherwise.
