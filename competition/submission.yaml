@@ -118,9 +118,11 @@ partner:
 # 7. Which submission is judged, and the rest                                                   (every track)
 # ------------------------------------------------------------------------------------------------------------
 
-final_review: false
+final_review: true
 trajectories: []
-builds_on: []
+builds_on:
+  - "https://github.com/whitecircle/halo"
+  - "https://huggingface.co/google/gemma-4-26B-A4B-it"
 writeup: "https://huggingface.co/spaces/valtteri-hashlist/halo-competition-writeup"
 artifacts:
   - "competition/artifacts/gemma4-26b-a4b-offline-grpo-ep8-result.json"

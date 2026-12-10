@@ -43,7 +43,8 @@ Runs on 8x H100 in 4 minutes per launch on the Halo container after downloading 
 
 ## What it builds on
 
-Halo's offline GRPO trainer, `HeadProjector`, `sdpa_flex_sliding`, PyTorch FlexAttention, Triton, and `AdamWBF16`.
+- Halo (`https://github.com/whitecircle/halo`) offline GRPO trainer, `HeadProjector`, `sdpa_flex_sliding`, PyTorch FlexAttention, Triton, and `AdamWBF16`.
+- `google/gemma-4-26B-A4B-it` (`https://huggingface.co/google/gemma-4-26B-A4B-it`).
 
 ## Limits
 
