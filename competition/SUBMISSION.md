@@ -38,7 +38,9 @@ Requires 16 pinned CPUs on the Halo container after the HuggingFace tokenizer an
 
 ## What it builds on
 
-Halo's pre-installed `gigatoken`, `awkward`, PyArrow, HuggingFace `tokenizers`, and dataset pipeline infrastructure.
+- Halo (`https://github.com/whitecircle/halo`) `awkward`, PyArrow, HuggingFace `tokenizers`, and dataset pipeline infrastructure.
+- `mistralai/Mistral-Small-4-119B-2603` (`https://huggingface.co/mistralai/Mistral-Small-4-119B-2603`).
+- `gigatoken` (`https://github.com/marcelroed/gigatoken`).
 
 ## Limits
 
