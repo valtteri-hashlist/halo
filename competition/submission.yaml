@@ -98,7 +98,7 @@ finetune:
     bash competition/halo_rtl/scripts/repro_eval.sh
     valtteri-hashlist/halo-gpt-oss-20b-grpo-1bit-rtl ./outputs/eval-rtl
   eval_data: "https://huggingface.co/datasets/valtteri-hashlist/halo-rtl-cleanroom"
-  post: ""
+  post: "https://x.com/ValtteriValo/status/2131312264368005280"
 
 partner:
   used: >-
