@@ -101,7 +101,7 @@ finetune:
     bash competition/halo_rtl/scripts/repro_eval_qwen3.sh
     valtteri-hashlist/halo-qwen3-8b-causal-sdpg-rtl ./outputs/eval-qwen3 false 4096
   eval_data: "https://huggingface.co/datasets/valtteri-hashlist/halo-rtl-cleanroom"
-  post: ""
+  post: "https://x.com/ValtteriValo/status/2131312264368005280"
 
 partner:
   used: >-
